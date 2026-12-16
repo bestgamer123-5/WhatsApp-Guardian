@@ -1,0 +1,61 @@
+# WhatsApp Guardian
+
+A self-hosted group moderation bot for WhatsApp, built with Node.js and Baileys.
+
+## What it can and cannot do
+
+WhatsApp does not expose a native per-member "mute for one hour" permission for groups. The `!mute` command here is therefore a **soft mute**: while active, the bot attempts to delete each new message from that member. The bot must be a group admin for message deletion to work. This does not stop the member from sending messages.
+
+The bot also supports basic flood/repeat detection, optional link filtering, configurable blocked words, warnings, and admin commands. Keep a human admin in the group: automated moderation can make mistakes.
+
+## Requirements
+
+- Node.js 20+
+- A separate WhatsApp account is strongly recommended for unofficial automation.
+- Add that account to the group and promote it to group admin.
+- Persistent disk storage for `auth_info/` and `data/`.
+
+## Run locally on Windows
+
+1. Install Node.js 20 LTS.
+2. Download this repository and extract it.
+3. Open PowerShell in the extracted folder.
+4. Run:
+
+```powershell
+npm install
+npm start
+```
+
+5. Scan the QR code from WhatsApp > Linked devices.
+6. Keep the terminal running. Do not share the QR code or the `auth_info` folder.
+
+## Commands
+
+Commands are restricted to group admins. Mention the member in the same command.
+
+- `!help`
+- `!mute @member 30m` — soft-mute; supported units: s, m, h, d; maximum 7 days
+- `!unmute @member`
+- `!warnings @member`
+- `!antispam on` or `!antispam off`
+- `!links on` or `!links off`
+- `!badword add WORD`
+- `!badword remove WORD`
+- `!logs`
+
+## Cloud deployment
+
+Deploy as a **persistent Docker worker/service**, not a serverless function. Attach a persistent volume and mount it at `/app/auth_info` and `/app/data` (or persist the whole `/app` directory). The service must allow outbound WebSocket connections and remain running.
+
+There is no guarantee that a free cloud tier will provide always-on compute or persistent storage. Check current pricing and sleep/volume policies before deploying. Never put WhatsApp session files, QR codes, or credentials in GitHub or environment logs.
+
+## Security and reliability notes
+
+- Baileys is an unofficial WhatsApp Web client library, not an official WhatsApp product. Using unofficial automation may violate WhatsApp terms and can lead to account restrictions.
+- Use a spare account rather than your personal account.
+- Keep this repository private.
+- Back up the persistent session securely; never commit `auth_info/` or `data/`.
+- Test in a small group before enabling filters in a busy group.
+- The bot currently stores group settings and recent moderation logs in a local JSON file. For a single bot process this is simple; do not run multiple replicas against the same files.
+- The bot cannot guarantee deletion in every situation. WhatsApp connectivity, admin status, and message type affect what is possible.
