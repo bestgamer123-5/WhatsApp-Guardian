@@ -8,6 +8,9 @@ import pino from "pino";
 import qrcode from "qrcode-terminal";
 import fs from "node:fs";
 import path from "node:path";
+import http from "node:http";
+import crypto from "node:crypto";
+import QRCode from "qrcode";
 
 const DATA_DIR = path.resolve("data");
 const AUTH_DIR = path.resolve("auth_info");
@@ -15,6 +18,77 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(AUTH_DIR, { recursive: true });
 
 const DB_FILE = path.join(DATA_DIR, "groups.json");
+let currentQr = null;
+let whatsappConnected = false;
+
+function safeEqual(a, b) {
+  const aa = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
+}
+
+function startQrWebsite() {
+  const username = process.env.WEB_USER;
+  const password = process.env.WEB_PASSWORD;
+  const port = Number(process.env.SERVER_PORT);
+  if (!username || !password || !Number.isInteger(port) || port < 1) {
+    console.error("QR website not started: set WEB_USER, WEB_PASSWORD and use the SERVER_PORT supplied by Silly Development.");
+    return;
+  }
+
+  const page = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WhatsApp Guardian · Pairing</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101827;color:#eef3fb;font:16px system-ui,sans-serif;padding:24px}
+main{width:min(100%,440px);text-align:center;background:#1b293b;border:1px solid #33445b;border-radius:22px;padding:28px;box-shadow:0 20px 60px #0005}
+h1{font-size:25px;margin:0 0 8px}p{color:#b8c6d8;line-height:1.5}.qr{background:white;border-radius:14px;padding:12px;width:min(100%,300px);margin:22px auto;min-height:100px;display:grid;place-items:center}.qr img{width:100%;height:auto}.status{padding:10px 14px;border-radius:30px;background:#263b50;display:inline-block;font-size:14px}
+small{color:#91a4bb}
+</style>
+<main><h1>WhatsApp Guardian</h1><p>Private device pairing</p><div class="status" id="status">Connecting to bot…</div><div class="qr" id="qr">Waiting for QR code…</div><p id="hint">Open WhatsApp → Linked Devices → Link a Device, then scan this code.</p><small>Keep this page private. Never share the QR code.</small></main>
+<script>
+async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('Request failed');const d=await r.json();document.getElementById('status').textContent=d.connected?'WhatsApp connected':d.qr?'QR code ready':'Waiting for WhatsApp QR…';document.getElementById('qr').innerHTML=d.qr?'<img alt="WhatsApp pairing QR code" src="'+d.qr+'">':d.connected?'✓':'Waiting…';document.getElementById('hint').textContent=d.connected?'Your WhatsApp account is linked. You can close this page.':'Open WhatsApp → Linked Devices → Link a Device, then scan this code.';}catch(e){document.getElementById('status').textContent='Website connection error';}}refresh();setInterval(refresh,2000);
+</script></html>`;
+
+  const server = http.createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const auth = req.headers.authorization ?? "";
+    const [scheme, encoded] = auth.split(" ");
+    let suppliedUser = "", suppliedPass = "";
+    if (scheme === "Basic" && encoded) {
+      const decoded = Buffer.from(encoded, "base64").toString("utf8");
+      const splitAt = decoded.indexOf(":");
+      if (splitAt >= 0) {
+        suppliedUser = decoded.slice(0, splitAt);
+        suppliedPass = decoded.slice(splitAt + 1);
+      }
+    }
+    if (!safeEqual(suppliedUser, username) || !safeEqual(suppliedPass, password)) {
+      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="WhatsApp Guardian QR", charset="UTF-8"', "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Authentication required");
+      return;
+    }
+    if (req.url === "/api/state") {
+      let qrData = null;
+      if (currentQr) {
+        try { qrData = await QRCode.toDataURL(currentQr, { margin: 2, width: 360 }); }
+        catch (error) { console.error("Could not render QR code:", error.message); }
+      }
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ connected: whatsappConnected, qr: qrData }));
+      return;
+    }
+    if (req.url === "/" || req.url === "/index.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(page);
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+  });
+  server.listen(port, "0.0.0.0", () => console.log(`Private QR website listening on port ${port}.`));
+}
 const defaultGroup = () => ({
   antispam: true,
   linkFilter: false,
@@ -93,11 +167,14 @@ async function start() {
   sock.ev.on("connection.update", update => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
+      currentQr = qr;
       console.log("\nScan this QR using WhatsApp > Linked devices. Use a separate account if possible.\n");
       qrcode.generate(qr, { small: true });
     }
-    if (connection === "open") console.log("WhatsApp Guardian is connected.");
+    if (connection === "open") { whatsappConnected = true; currentQr = null; console.log("WhatsApp Guardian is connected."); }
     if (connection === "close") {
+      whatsappConnected = false;
+      currentQr = null;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code !== DisconnectReason.loggedOut) {
         console.log("Connection closed; reconnecting...");
@@ -229,6 +306,8 @@ async function start() {
     }
   });
 }
+
+startQrWebsite();
 
 start().catch(err => {
   console.error("Fatal startup error:", err);
