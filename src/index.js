@@ -30,9 +30,9 @@ function safeEqual(a, b) {
 function startQrWebsite() {
   const username = process.env.WEB_USER;
   const password = process.env.WEB_PASSWORD;
-  const port = Number(process.env.SERVER_PORT);
+  const port = Number(process.env.SERVER_PORT || process.env.PORT);
   if (!username || !password || !Number.isInteger(port) || port < 1) {
-    console.error("QR website not started: set WEB_USER, WEB_PASSWORD and use the SERVER_PORT supplied by Silly Development.");
+    console.error(`QR website not started: WEB_USER set=${Boolean(username)}, WEB_PASSWORD set=${Boolean(password)}, SERVER_PORT=${process.env.SERVER_PORT ?? "(missing)"}, PORT=${process.env.PORT ?? "(missing)"}.`);
     return;
   }
 
@@ -69,7 +69,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
       res.end("Authentication required");
       return;
     }
-    if (req.url === "/api/state") {
+    if (req.url === "/health") {\n      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });\n      res.end("WhatsApp Guardian website is running.");\n      return;\n    }\n    if (req.url === "/api/state") {
       let qrData = null;
       if (currentQr) {
         try { qrData = await QRCode.toDataURL(currentQr, { margin: 2, width: 360 }); }
