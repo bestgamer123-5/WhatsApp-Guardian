@@ -1,6 +1,6 @@
 import makeWASocket, {
   DisconnectReason,
-  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
   jidNormalizedUser
 } from "@whiskeysockets/baileys";
@@ -70,8 +70,15 @@ const isAdmin = (metadata, jid) => metadata.participants?.some(p =>
 );
 
 async function start() {
+  console.log("WhatsApp Guardian: loading saved session...");
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const { version } = await fetchLatestBaileysVersion();
+  console.log("WhatsApp Guardian: checking the current WhatsApp Web version...");
+  const versionResult = await fetchLatestWaWebVersion();
+  if (!versionResult.isLatest) {
+    throw new Error("Could not verify the current WhatsApp Web version. Refusing to start with a potentially outdated version.");
+  }
+  const { version } = versionResult;
+  console.log(`WhatsApp Guardian: using WhatsApp Web version ${version.join(".")}; opening connection...`);
   const sock = makeWASocket({
     version,
     auth: state,
