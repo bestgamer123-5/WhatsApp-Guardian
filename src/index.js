@@ -196,12 +196,13 @@ async function start() {
   });
 
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
+    // Baileys may emit messages sent by this linked account as "append".
+    if (type !== "notify" && type !== "append") return;
     for (const msg of messages) {
       const group = msg.key.remoteJid;
       if (!isGroup(group) || !msg.message) continue;
 
-      const sender = senderOf(msg);
+      const sender = msg.key.fromMe ? normalize(sock.user?.id) : senderOf(msg);
       const body = textOf(msg).trim();
       const s = stateFor(group);
       const now = Date.now();
@@ -220,7 +221,7 @@ async function start() {
       let metadata;
       try { metadata = await sock.groupMetadata(group); }
       catch { continue; }
-      const senderIsAdmin = isAdmin(metadata, sender);
+      const senderIsAdmin = msg.key.fromMe || isAdmin(metadata, sender);
       const prefix = "!";
       const [command, ...args] = body.startsWith(prefix) ? body.slice(1).split(/\s+/) : [];
       const cmd = (command ?? "").toLowerCase();
