@@ -36,7 +36,8 @@ Commands are restricted to group admins. Mention the member in the same command.
 
 - `!help`
 - `!mute @member 30m` — soft-mute; supported units: s, m, h, d; maximum 7 days
-- `!unmute @member`
+- `!unmute @member` — clear the member's soft mute
+- `!clear @member` — clear the member's soft mute, warning count, and recent spam/flood history
 - `!warnings @member`
 - `!antispam on` or `!antispam off`
 - `!links on` or `!links off`
