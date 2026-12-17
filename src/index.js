@@ -207,8 +207,28 @@ async function start() {
       const sender = msg.key.fromMe ? normalize(sock.user?.id) : senderOf(msg);
       const body = textOf(msg).trim();
       console.log(`[message] group=${group} fromMe=${Boolean(msg.key.fromMe)} sender=${sender} body=${JSON.stringify(body)}`);
-      const s = stateFor(group);
       const now = Date.now();
+      const pendingSelection = pendingGoneSelections.get(sender);
+      if (/^\\d+$/.test(body) && pendingSelection) {
+        if (pendingSelection.origin !== group || pendingSelection.expires < now) {
+          pendingGoneSelections.delete(sender);
+          await sock.sendMessage(group, { text: "That selection expired or belongs to another group. Send !gone again." }, { quoted: msg });
+        } else {
+          const index = Number(body) - 1;
+          if (index < 0 || index >= pendingSelection.groups.length) {
+            await sock.sendMessage(group, { text: `Choose a number from 1 to ${pendingSelection.groups.length}.` }, { quoted: msg });
+          } else {
+            const selected = pendingSelection.groups[index];
+            stateFor(selected.jid).enabled = false;
+            saveDb();
+            pendingGoneSelections.delete(sender);
+            await sock.sendMessage(group, { text: `Disabled WhatsApp Guardian in "${selected.name}". It will stay in that group.` }, { quoted: msg });
+            console.log(`[group-disabled] ${selected.jid} (${selected.name}) by ${sender}`);
+          }
+        }
+        continue;
+      }
+      const s = stateFor(group);
       if (s.enabled === false) continue;
 
       // A soft mute deletes messages from the selected member until expiry.
@@ -316,6 +336,32 @@ async function start() {
           if (args[0] === "remove") s.badWords = s.badWords.filter(w => w !== word);
           saveDb();
           await sock.sendMessage(group, { text: "Bad-word list updated." }, { quoted: msg });
+        } else if (cmd === "remove") {
+          if (!target) await sock.sendMessage(group, { text: "Mention the member: !remove @member" }, { quoted: msg });
+          else if (isAdmin(metadata, target)) await sock.sendMessage(group, { text: "I won't remove another group admin." }, { quoted: msg });
+          else {
+            try {
+              await sock.groupParticipantsUpdate(group, [target], "remove");
+              log(group, `Removed member ${target} by admin command.`);
+              await sock.sendMessage(group, { text: "Removal request sent." }, { quoted: msg });
+            } catch (error) {
+              await sock.sendMessage(group, { text: `Could not remove member: ${error.message}` }, { quoted: msg });
+            }
+          }
+        } else if (cmd === "add") {
+          const digits = (args[0] ?? "").replace(/\\D/g, "");
+          if (digits.length < 8 || digits.length > 15) {
+            await sock.sendMessage(group, { text: "Usage: !add COUNTRYCODEPHONENUMBER (digits only)." }, { quoted: msg });
+          } else {
+            try {
+              const result = await sock.groupParticipantsUpdate(group, [`${digits}@s.whatsapp.net`], "add");
+              const status = result?.[0]?.status;
+              await sock.sendMessage(group, { text: status === "200" ? "Add request completed." : `Add result: ${status ?? "sent"}. WhatsApp privacy settings may require an invite link.` }, { quoted: msg });
+              log(group, `Add-member request for +${digits}; status ${status ?? "unknown"}.`);
+            } catch (error) {
+              await sock.sendMessage(group, { text: `Could not add that number. An invite link may be required: ${error.message}` }, { quoted: msg });
+            }
+          }
         } else if (cmd === "logs") {
           const lines = s.logs.slice(-8).map(x => `• ${x.line}`).join("\n") || "No moderation events yet.";
           await sock.sendMessage(group, { text: lines.slice(0, 3500) }, { quoted: msg });
