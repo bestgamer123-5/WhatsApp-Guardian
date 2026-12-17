@@ -44,6 +44,18 @@ Commands are restricted to group admins. Mention the member in the same command.
 - `!badword remove WORD`
 - `!logs`
 
+## Private web dashboard
+
+The bot serves the pairing page at `/` and the moderation dashboard at `/dashboard` on the same private, password-protected web server.
+
+Set these environment variables in your hosting panel:
+
+- `WEB_USER`: dashboard login username.
+- `WEB_PASSWORD`: a long, unique password.
+- `SERVER_PORT`: the port assigned by your host (the existing deployment currently reports `6265`).
+
+Open your server's public URL followed by `/dashboard`, then sign in with the credentials above. The dashboard can show connected groups, change per-group protection settings, edit blocked words, clear warnings, clear soft-mutes, and view recent moderation logs. Keep the URL and credentials private. The QR pairing page uses the same login.
+
 ## Cloud deployment
 
 Deploy as a **persistent Docker worker/service**, not a serverless function. Attach a persistent volume and mount it at `/app/auth_info` and `/app/data` (or persist the whole `/app` directory). The service must allow outbound WebSocket connections and remain running.
