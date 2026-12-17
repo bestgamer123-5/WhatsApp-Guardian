@@ -96,7 +96,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
 }
 const defaultGroup = () => ({
   antispam: true,
-  linkFilter: false,
+  linkFilter: true,
   badWords: [],
   warnings: {},
   mutedUntil: {},
@@ -109,6 +109,11 @@ function loadDb() {
   catch { return {}; }
 }
 const db = loadDb();
+// Apply moderation defaults to every group already seen by the bot.
+for (const group of Object.keys(db)) {
+  db[group].antispam = true;
+  db[group].linkFilter = true;
+}
 function saveDb() {
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
 }
@@ -194,7 +199,7 @@ async function start() {
     if (type !== "notify") return;
     for (const msg of messages) {
       const group = msg.key.remoteJid;
-      if (!isGroup(group) || msg.key.fromMe || !msg.message) continue;
+      if (!isGroup(group) || !msg.message) continue;
 
       const sender = senderOf(msg);
       const body = textOf(msg).trim();
@@ -279,7 +284,7 @@ async function start() {
         continue;
       }
 
-      if (senderIsAdmin) continue;
+      if (msg.key.fromMe || senderIsAdmin) continue;
       const lower = body.toLowerCase();
       let reason = null;
 
