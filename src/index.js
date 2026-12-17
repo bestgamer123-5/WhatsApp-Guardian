@@ -39,9 +39,12 @@ function startQrWebsite() {
   const username = process.env.WEB_USER;
   const password = process.env.WEB_PASSWORD;
   const port = Number(process.env.SERVER_PORT || process.env.PORT);
-  if (!username || !password || !Number.isInteger(port) || port < 1) {
-    console.error(`QR website not started: WEB_USER set=${Boolean(username)}, WEB_PASSWORD set=${Boolean(password)}, SERVER_PORT=${process.env.SERVER_PORT ?? "(missing)"}, PORT=${process.env.PORT ?? "(missing)"}.`);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error(`Website not started: invalid SERVER_PORT/PORT (${process.env.SERVER_PORT ?? process.env.PORT ?? "(missing)"}).`);
     return;
+  }
+  if (!username || !password) {
+    console.warn("Dashboard will be public. QR pairing routes remain disabled until WEB_USER and WEB_PASSWORD are configured.");
   }
 
   const page = `<!doctype html>
@@ -72,10 +75,21 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         suppliedPass = decoded.slice(splitAt + 1);
       }
     }
-    if (!safeEqual(suppliedUser, username) || !safeEqual(suppliedPass, password)) {
-      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="WhatsApp Guardian QR", charset="UTF-8"', "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Authentication required");
-      return;
+    const isPublicDashboardRoute =
+      req.url === "/dashboard" || req.url === "/dashboard/" ||
+      req.url === "/api/dashboard" ||
+      req.url === "/api/group-settings" || req.url === "/api/action";
+    if (!isPublicDashboardRoute) {
+      if (!username || !password) {
+        res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("QR pairing is disabled until WEB_USER and WEB_PASSWORD are configured.");
+        return;
+      }
+      if (!safeEqual(suppliedUser, username) || !safeEqual(suppliedPass, password)) {
+        res.writeHead(401, { "WWW-Authenticate": 'Basic realm="WhatsApp Guardian QR", charset="UTF-8"', "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Authentication required");
+        return;
+      }
     }
     if (req.url === "/health") {
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
@@ -214,6 +228,17 @@ const db = loadDb();
 const pendingGoneSelections = new Map();
 const pollMessages = new Map();
 const activeModerationPolls = new Map();
+const lastDeleteAttempt = new Map();
+const DELETE_COOLDOWN_MS = 2000;
+function canAttemptDelete(group, sender) {
+  const key = `${group}:${sender}`;
+  const now = Date.now();
+  const last = lastDeleteAttempt.get(key) ?? 0;
+  if (now - last < DELETE_COOLDOWN_MS) return false;
+  lastDeleteAttempt.set(key, now);
+  return true;
+}
+
 const pollMessageKey = key => `${key.remoteJid}:${key.id}`;
 // Apply moderation defaults to every group already seen by the bot.
 for (const group of Object.keys(db)) {
@@ -304,6 +329,28 @@ async function start() {
     getMessage: async key => pollMessages.get(pollMessageKey(key))
   });
   dashboardSocket = sock;
+  const rateLimitNotices = new Map();
+  const safeSendMessage = async (...args) => {
+    try {
+      return await sock.sendMessage(...args);
+    } catch (error) {
+      const group = typeof args[0] === "string" ? args[0] : "unknown";
+      const isRateLimit = error?.data === 429 ||
+        error?.output?.statusCode === 429 ||
+        String(error?.message ?? "").toLowerCase().includes("rate-overlimit");
+      if (isRateLimit) {
+        const now = Date.now();
+        if (now - (rateLimitNotices.get(group) ?? 0) > 10000) {
+          console.warn(`[WhatsApp rate limit] Sending in ${group} was throttled by WhatsApp; the bot will continue running.`);
+          rateLimitNotices.set(group, now);
+        }
+      } else {
+        console.error(`[WhatsApp send failed] ${group}:`, error?.message ?? error);
+      }
+      return null;
+    }
+  };
+
 
 
   // Interactive server-console command interface. Console commands never send
@@ -493,18 +540,18 @@ async function start() {
       if (/^\d+$/.test(body) && pendingSelection) {
         if (pendingSelection.origin !== group || pendingSelection.expires < now) {
           pendingGoneSelections.delete(sender);
-          await sock.sendMessage(group, { text: "That selection expired or belongs to another group. Send !gone again." }, { quoted: msg });
+          await safeSendMessage(group, { text: "That selection expired or belongs to another group. Send !gone again." }, { quoted: msg });
         } else {
           const index = Number(body) - 1;
           if (index < 0 || index >= pendingSelection.groups.length) {
-            await sock.sendMessage(group, { text: `Choose a number from 1 to ${pendingSelection.groups.length}.` }, { quoted: msg });
+            await safeSendMessage(group, { text: `Choose a number from 1 to ${pendingSelection.groups.length}.` }, { quoted: msg });
           } else {
             const selected = pendingSelection.groups[index];
             stateFor(selected.jid).enabled = pendingSelection.action === "enable";
             saveDb();
             pendingGoneSelections.delete(sender);
             const actionText = pendingSelection.action === "enable" ? "Enabled" : "Disabled";
-            await sock.sendMessage(group, { text: `${actionText} WhatsApp Guardian in "${selected.name}". It will stay in that group.` }, { quoted: msg });
+            await safeSendMessage(group, { text: `${actionText} WhatsApp Guardian in "${selected.name}". It will stay in that group.` }, { quoted: msg });
             console.log(`[group-${pendingSelection.action === "enable" ? "enabled" : "disabled"}] ${selected.jid} (${selected.name}) by ${sender}`);
           }
         }
@@ -516,8 +563,9 @@ async function start() {
       // A soft mute deletes messages from the selected member until expiry.
       const mutedUntil = s.mutedUntil[sender] ?? 0;
       if (mutedUntil > now) {
-        try { await sock.sendMessage(group, { delete: msg.key }); }
-        catch (e) { log(group, `Could not delete a soft-muted member's message: ${e.message}`); }
+        if (canAttemptDelete(group, sender)) {
+          await safeSendMessage(group, { delete: msg.key });
+        }
         continue;
       } else if (mutedUntil) {
         delete s.mutedUntil[sender];
@@ -534,7 +582,7 @@ async function start() {
 
       if (cmd) {
         if (!senderIsAdmin) {
-          await sock.sendMessage(group, { text: "Only group admins can use moderation commands." }, { quoted: msg });
+          await safeSendMessage(group, { text: "Only group admins can use moderation commands." }, { quoted: msg });
           continue;
         }
         const targets = mentionList(msg).map(normalize);
@@ -546,35 +594,35 @@ async function start() {
               const participating = await sock.groupFetchAllParticipating();
               const groups = Object.entries(participating ?? {}).map(([jid, info]) => ({ jid, name: info.subject || jid }));
               if (!groups.length) {
-                await sock.sendMessage(group, { text: "I couldn't find any groups to list." }, { quoted: msg });
+                await safeSendMessage(group, { text: "I couldn't find any groups to list." }, { quoted: msg });
                 continue;
               }
               const list = groups.map((item, index) => `${index + 1}. ${item.name}`).join("\n");
               pendingGoneSelections.set(sender, { origin: group, groups, action: "disable", expires: Date.now() + 120000 });
-              await sock.sendMessage(group, { text: `Choose the group to disable by sending its number within 2 minutes:\n\n${list}` }, { quoted: msg });
+              await safeSendMessage(group, { text: `Choose the group to disable by sending its number within 2 minutes:\n\n${list}` }, { quoted: msg });
             } catch (error) {
-              await sock.sendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
+              await safeSendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
             }
           } else {
             const pending = pendingGoneSelections.get(sender);
             const index = Number(args[0]) - 1;
             if (!pending || pending.origin !== group || pending.expires < Date.now()) {
               pendingGoneSelections.delete(sender);
-              await sock.sendMessage(group, { text: "No active group list. Send !gone first." }, { quoted: msg });
+              await safeSendMessage(group, { text: "No active group list. Send !gone first." }, { quoted: msg });
             } else if (!Number.isInteger(index) || index < 0 || index >= pending.groups.length) {
-              await sock.sendMessage(group, { text: `Choose a number from 1 to ${pending.groups.length}.` }, { quoted: msg });
+              await safeSendMessage(group, { text: `Choose a number from 1 to ${pending.groups.length}.` }, { quoted: msg });
             } else {
               const selected = pending.groups[index];
               const selectedState = stateFor(selected.jid);
               selectedState.enabled = false;
               saveDb();
               pendingGoneSelections.delete(sender);
-              await sock.sendMessage(group, { text: `Disabled WhatsApp Guardian in "${selected.name}". The bot will stay in that group; it will not leave.` }, { quoted: msg });
+              await safeSendMessage(group, { text: `Disabled WhatsApp Guardian in "${selected.name}". The bot will stay in that group; it will not leave.` }, { quoted: msg });
               console.log(`[group-disabled] ${selected.jid} (${selected.name}) by ${sender}`);
             }
           }
         } else if (cmd === "help") {
-          await sock.sendMessage(group, { text:
+          await safeSendMessage(group, { text:
             "WhatsApp Guardian commands:\n" +
             "!mute @member 30m — soft-mute (delete their messages)\n" +
             "!unmute @member\n" +
@@ -592,7 +640,7 @@ async function start() {
         } else if (cmd === "first") {
           primaryGroup = group;
           fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ primaryGroup }, null, 2));
-          await sock.sendMessage(group, { text: "This group is now WhatsApp Guardian's primary group." }, { quoted: msg });
+          await safeSendMessage(group, { text: "This group is now WhatsApp Guardian's primary group." }, { quoted: msg });
           log(group, "Set as the primary group.");
         } else if (cmd === "resetall" || cmd === "resetprotection") {
           const groupIds = new Set(Object.keys(db).filter(jid => jid.endsWith("@g.us")));
@@ -600,7 +648,7 @@ async function start() {
             const participating = await sock.groupFetchAllParticipating();
             for (const jid of Object.keys(participating ?? {})) groupIds.add(jid);
           } catch (error) {
-            await sock.sendMessage(group, { text: `Could not retrieve all joined groups: ${error.message}. No settings were reset.` }, { quoted: msg });
+            await safeSendMessage(group, { text: `Could not retrieve all joined groups: ${error.message}. No settings were reset.` }, { quoted: msg });
             continue;
           }
           for (const jid of groupIds) {
@@ -613,7 +661,7 @@ async function start() {
             };
           }
           saveDb();
-          await sock.sendMessage(group, { text: `Reset protection settings in ${groupIds.size} groups. Anti-spam and link filtering are OFF, bad-word lists and warning/mute history are cleared. Guardian's enabled/disabled status in each group is unchanged. Use !antispam on or !links on to re-enable protection.` }, { quoted: msg });
+          await safeSendMessage(group, { text: `Reset protection settings in ${groupIds.size} groups. Anti-spam and link filtering are OFF, bad-word lists and warning/mute history are cleared. Guardian's enabled/disabled status in each group is unchanged. Use !antispam on or !links on to re-enable protection.` }, { quoted: msg });
           console.log(`[global-reset] Protection settings reset in ${groupIds.size} groups by ${sender}`);
         } else if (cmd === "dashboard" || cmd === "dash") {
           const participating = await sock.groupFetchAllParticipating();
@@ -636,50 +684,50 @@ async function start() {
             `Active soft-mutes: ${activeMutes}\n\n` +
             `GROUP STATUS\n${groupLines.join("\n") || "No groups found."}\n\n` +
             `Commands: !help, !gone, !add, !dash, !mute, !unmute, !warnings, !antispam, !links, !badword, !remove, !logs`;
-          await sock.sendMessage(group, { text: dashboardText.slice(0, 3500) }, { quoted: msg });
+          await safeSendMessage(group, { text: dashboardText.slice(0, 3500) }, { quoted: msg });
         } else if (cmd === "mute") {
           const duration = parseDuration(args[1]);
           if (!target || !duration) {
-            await sock.sendMessage(group, { text: "Usage: !mute @member 30m (use s, m, h, or d; max 7 days)." }, { quoted: msg });
+            await safeSendMessage(group, { text: "Usage: !mute @member 30m (use s, m, h, or d; max 7 days)." }, { quoted: msg });
           } else if (isAdmin(metadata, target)) {
-            await sock.sendMessage(group, { text: "I won't soft-mute another group admin." }, { quoted: msg });
+            await safeSendMessage(group, { text: "I won't soft-mute another group admin." }, { quoted: msg });
           } else {
             s.mutedUntil[target] = now + duration;
             log(group, `Soft-muted ${target} for ${args[1]} (messages will be deleted).`);
-            await sock.sendMessage(group, { text: `Soft mute enabled for ${args[1]}.` }, { quoted: msg });
+            await safeSendMessage(group, { text: `Soft mute enabled for ${args[1]}.` }, { quoted: msg });
           }
         } else if (cmd === "unmute") {
-          if (!target) await sock.sendMessage(group, { text: "Mention a member: !unmute @member" }, { quoted: msg });
+          if (!target) await safeSendMessage(group, { text: "Mention a member: !unmute @member" }, { quoted: msg });
           else {
             delete s.mutedUntil[target];
             log(group, `Soft mute cleared for ${target}.`);
-            await sock.sendMessage(group, { text: "Soft mute cleared." }, { quoted: msg });
+            await safeSendMessage(group, { text: "Soft mute cleared." }, { quoted: msg });
           }
         } else if (cmd === "warnings") {
-          if (!target) await sock.sendMessage(group, { text: "Mention a member: !warnings @member" }, { quoted: msg });
-          else await sock.sendMessage(group, { text: `Warnings: ${s.warnings[target] ?? 0}` }, { quoted: msg });
+          if (!target) await safeSendMessage(group, { text: "Mention a member: !warnings @member" }, { quoted: msg });
+          else await safeSendMessage(group, { text: `Warnings: ${s.warnings[target] ?? 0}` }, { quoted: msg });
         } else if (cmd === "antispam" && ["on", "off"].includes(args[0])) {
           s.antispam = args[0] === "on"; saveDb();
-          await sock.sendMessage(group, { text: `Anti-spam ${args[0]}.` }, { quoted: msg });
+          await safeSendMessage(group, { text: `Anti-spam ${args[0]}.` }, { quoted: msg });
         } else if (cmd === "links" && ["on", "off"].includes(args[0])) {
           s.linkFilter = args[0] === "on"; saveDb();
-          await sock.sendMessage(group, { text: `Link filter ${args[0]}.` }, { quoted: msg });
+          await safeSendMessage(group, { text: `Link filter ${args[0]}.` }, { quoted: msg });
         } else if (cmd === "badword" && ["add", "remove"].includes(args[0]) && args[1]) {
           const word = args.slice(1).join(" ").toLowerCase();
           if (args[0] === "add" && !s.badWords.includes(word)) s.badWords.push(word);
           if (args[0] === "remove") s.badWords = s.badWords.filter(w => w !== word);
           saveDb();
-          await sock.sendMessage(group, { text: "Bad-word list updated." }, { quoted: msg });
+          await safeSendMessage(group, { text: "Bad-word list updated." }, { quoted: msg });
         } else if (cmd === "remove") {
-          if (!target) await sock.sendMessage(group, { text: "Mention the member: !remove @member" }, { quoted: msg });
-          else if (isAdmin(metadata, target)) await sock.sendMessage(group, { text: "I won't remove another group admin." }, { quoted: msg });
+          if (!target) await safeSendMessage(group, { text: "Mention the member: !remove @member" }, { quoted: msg });
+          else if (isAdmin(metadata, target)) await safeSendMessage(group, { text: "I won't remove another group admin." }, { quoted: msg });
           else {
             try {
               await sock.groupParticipantsUpdate(group, [target], "remove");
               log(group, `Removed member ${target} by admin command.`);
-              await sock.sendMessage(group, { text: "Removal request sent." }, { quoted: msg });
+              await safeSendMessage(group, { text: "Removal request sent." }, { quoted: msg });
             } catch (error) {
-              await sock.sendMessage(group, { text: `Could not remove member: ${error.message}` }, { quoted: msg });
+              await safeSendMessage(group, { text: `Could not remove member: ${error.message}` }, { quoted: msg });
             }
           }
         } else if (cmd === "add") {
@@ -687,18 +735,18 @@ async function start() {
             const participating = await sock.groupFetchAllParticipating();
             const groups = Object.entries(participating ?? {}).map(([jid, info]) => ({ jid, name: info.subject || jid }));
             if (!groups.length) {
-              await sock.sendMessage(group, { text: "I couldn't find any groups the account has joined." }, { quoted: msg });
+              await safeSendMessage(group, { text: "I couldn't find any groups the account has joined." }, { quoted: msg });
             } else {
               pendingGoneSelections.set(sender, { origin: group, groups, action: "enable", expires: Date.now() + 120000 });
               const list = groups.map((item, index) => `${index + 1}. ${item.name}`).join("\n");
-              await sock.sendMessage(group, { text: `Choose the group where you want to enable WhatsApp Guardian. Send its number within 2 minutes:\n\n${list}` }, { quoted: msg });
+              await safeSendMessage(group, { text: `Choose the group where you want to enable WhatsApp Guardian. Send its number within 2 minutes:\n\n${list}` }, { quoted: msg });
             }
           } catch (error) {
-            await sock.sendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
+            await safeSendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
           }
         } else if (cmd === "logs") {
           const lines = s.logs.slice(-8).map(x => `• ${x.line}`).join("\n") || "No moderation events yet.";
-          await sock.sendMessage(group, { text: lines.slice(0, 3500) }, { quoted: msg });
+          await safeSendMessage(group, { text: lines.slice(0, 3500) }, { quoted: msg });
         }
         continue;
       }
@@ -723,10 +771,12 @@ async function start() {
 
       if (reason) {
         try {
-          await sock.sendMessage(group, { delete: msg.key });
+          if (canAttemptDelete(group, sender)) {
+            await safeSendMessage(group, { delete: msg.key });
+          }
           s.warnings[sender] = (s.warnings[sender] ?? 0) + 1;
           log(group, `Deleted message from ${sender}: ${reason}; warning ${s.warnings[sender]}.`);
-          await sock.sendMessage(group, { text: `⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${s.warnings[sender]}.`, mentions: [sender] });
+          await safeSendMessage(group, { text: `⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${s.warnings[sender]}.`, mentions: [sender] });
 
           // Ask the group to choose a proportionate moderation action for repeated flooding.
           if (reason === "message flood" || reason === "repeated message") {
@@ -737,7 +787,7 @@ async function start() {
                 "Temporarily remove, then try to re-add",
                 "Keep member (no extra action)"
               ];
-              const pollMessage = await sock.sendMessage(group, {
+              const pollMessage = await safeSendMessage(group, {
                 poll: {
                   name: `How should moderators handle @${sender.split("@")[0]} after repeated spam?`,
                   values: pollOptions,
@@ -767,38 +817,38 @@ async function start() {
                     const ranked = [...counts].sort((a, b) => b.count - a.count);
                     const totalVotes = counts.reduce((sum, item) => sum + item.count, 0);
                     if (!totalVotes || ranked[0].count === ranked[1].count) {
-                      await sock.sendMessage(group, { text: "Spam moderation poll closed with no clear majority. No additional action was taken." });
+                      await safeSendMessage(group, { text: "Spam moderation poll closed with no clear majority. No additional action was taken." });
                       return;
                     }
                     if (ranked[0].name === pollOptions[0]) {
                       stateFor(group).mutedUntil[sender] = Date.now() + 10 * 60 * 1000;
                       saveDb();
-                      await sock.sendMessage(group, { text: `Poll result: @${sender.split("@")[0]} has been soft-muted for 10 minutes. Their messages will be deleted.`, mentions: [sender] });
+                      await safeSendMessage(group, { text: `Poll result: @${sender.split("@")[0]} has been soft-muted for 10 minutes. Their messages will be deleted.`, mentions: [sender] });
                     } else if (ranked[0].name === pollOptions[1]) {
                       const metadata = await sock.groupMetadata(group);
                       if (!isAdmin(metadata, normalize(sock.user?.id))) {
-                        await sock.sendMessage(group, { text: "Poll result was temporary removal, but the bot is not a group admin. No removal was made." });
+                        await safeSendMessage(group, { text: "Poll result was temporary removal, but the bot is not a group admin. No removal was made." });
                         return;
                       }
                       await sock.groupParticipantsUpdate(group, [sender], "remove");
-                      await sock.sendMessage(group, { text: `Poll result: @${sender.split("@")[0]} was temporarily removed. I'll try to add them back in 10 minutes; WhatsApp privacy settings may prevent it.`, mentions: [sender] });
+                      await safeSendMessage(group, { text: `Poll result: @${sender.split("@")[0]} was temporarily removed. I'll try to add them back in 10 minutes; WhatsApp privacy settings may prevent it.`, mentions: [sender] });
                       setTimeout(async () => {
                         try {
                           await sock.groupParticipantsUpdate(group, [sender], "add");
-                          await sock.sendMessage(group, { text: `Re-add request sent for @${sender.split("@")[0]}.`, mentions: [sender] });
+                          await safeSendMessage(group, { text: `Re-add request sent for @${sender.split("@")[0]}.`, mentions: [sender] });
                         } catch (error) {
-                          await sock.sendMessage(group, { text: `Could not re-add @${sender.split("@")[0]}: ${error.message}. A group admin may need to invite them.`, mentions: [sender] });
+                          await safeSendMessage(group, { text: `Could not re-add @${sender.split("@")[0]}: ${error.message}. A group admin may need to invite them.`, mentions: [sender] });
                         }
                       }, 10 * 60 * 1000);
                     } else {
-                      await sock.sendMessage(group, { text: "Poll result: keep the member. No additional action was taken." });
+                      await safeSendMessage(group, { text: "Poll result: keep the member. No additional action was taken." });
                     }
                   } catch (error) {
                     console.error("Moderation poll finalization failed:", error);
-                    await sock.sendMessage(group, { text: `Moderation poll could not be completed: ${error.message}` });
+                    await safeSendMessage(group, { text: `Moderation poll could not be completed: ${error.message}` });
                   }
                 }, 60 * 1000);
-                await sock.sendMessage(group, { text: "A 60-second moderation poll is open. The result will be applied automatically." });
+                await safeSendMessage(group, { text: "A 60-second moderation poll is open. The result will be applied automatically." });
               }
             }
           }
