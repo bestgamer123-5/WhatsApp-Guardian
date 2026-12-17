@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WhatsApp Guardian · Dashboard</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121e30;--panel2:#19283d;--line:#293b54;--text:#edf3fb;--muted:#9aabc1;--green:#40d6a0;--red:#ff7474;--blue:#83b7ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:24px clamp(16px,4vw,48px);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 16px}.sub{color:var(--muted);font-size:13px;margin-top:4px}
+main{max-width:1200px;margin:auto;padding:24px clamp(14px,4vw,40px) 48px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:22px}
+.panel,.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:17px}
+.stat strong{font-size:27px;display:block}.stat span{color:var(--muted);font-size:13px}
+.layout{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:16px}
+.group-list{display:grid;gap:8px;max-height:650px;overflow:auto}
+.group{width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px;cursor:pointer}
+.group.active{border-color:var(--blue);background:#203550}.group small{display:block;color:var(--muted);margin-top:4px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}.muted{color:var(--muted)}button,.button{background:#28476b;color:white;border:0;border-radius:8px;padding:9px 12px;cursor:pointer;font:inherit}
+button.secondary{background:#26364b}button.danger{background:#713b45}
+input,select{background:#0c1727;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;max-width:100%}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--green)}
+.settings{display:grid;gap:8px}.toggle{display:flex;align-items:center;justify-content:space-between;padding:12px;background:var(--panel2);border-radius:9px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.section{margin-top:18px}.list{display:grid;gap:8px}.item{padding:10px;background:var(--panel2);border-radius:9px;display:flex;justify-content:space-between;gap:12px;align-items:center;overflow-wrap:anywhere}
+.item small{color:var(--muted)}.logs{max-height:260px;overflow:auto}.status{color:var(--green)}.error{color:var(--red)}.empty{color:var(--muted);padding:12px 0}
+#notice{min-height:22px;color:var(--green);margin:10px 0}
+@media(max-width:800px){.layout{grid-template-columns:1fr}.group-list{max-height:220px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}header{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<header><div><h1>WhatsApp Guardian</h1><div class="sub">Private moderation dashboard</div></div><div id="connection" class="status">Loading…</div></header>
+<main>
+<div class="grid">
+ <div class="stat"><strong id="totalGroups">—</strong><span>Groups connected</span></div>
+ <div class="stat"><strong id="enabledGroups">—</strong><span>Guardian enabled</span></div>
+ <div class="stat"><strong id="warningCount">—</strong><span>Warnings recorded</span></div>
+ <div class="stat"><strong id="muteCount">—</strong><span>Active soft-mutes</span></div>
+</div>
+<div id="notice" role="status"></div>
+<div class="layout">
+ <section class="panel"><h2>Groups</h2><div id="groups" class="group-list"><div class="empty">Loading groups…</div></div></section>
+ <section class="panel">
+  <div class="row"><div><h2 id="groupName">Select a group</h2><div class="sub" id="groupId"></div></div><span id="groupStatus"></span></div>
+  <div id="details" hidden>
+   <div class="section"><h2>Protection settings</h2><div class="settings">
+    <label class="toggle">Guardian enabled <input id="enabled" type="checkbox"></label>
+    <label class="toggle">Anti-spam <input id="antispam" type="checkbox"></label>
+    <label class="toggle">Link filtering <input id="linkFilter" type="checkbox"></label>
+    <div class="row"><span>Blocked words</span><span id="wordCount" class="muted"></span></div>
+    <div class="actions"><input id="wordInput" placeholder="Add a blocked word"><button id="addWord">Add word</button></div>
+    <div id="words" class="list"></div>
+    <button id="saveSettings">Save group settings</button>
+   </div></div>
+   <div class="section"><h2>Member moderation</h2><div id="members" class="list"></div></div>
+   <div class="section"><h2>Recent moderation logs</h2><div id="logs" class="list logs"></div></div>
+  </div>
+ </section>
+</div>
+</main>
+<script>
+let data=null,selected=null,words=[];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(url,options={}){const r=await fetch(url,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!r.ok)throw new Error(await r.text()||('HTTP '+r.status));return r.json();}
+function notice(s,bad=false){$('notice').textContent=s;$('notice').className=bad?'error':'';}
+function render(){
+ if(!data)return;
+ $('connection').textContent=data.connected?'WhatsApp connected':'WhatsApp disconnected';
+ $('connection').className=data.connected?'status':'error';
+ $('totalGroups').textContent=data.groups.length;
+ $('enabledGroups').textContent=data.groups.filter(g=>g.enabled).length;
+ $('warningCount').textContent=data.groups.reduce((n,g)=>n+g.warningCount,0);
+ $('muteCount').textContent=data.groups.reduce((n,g)=>n+g.activeMutes,0);
+ $('groups').innerHTML=data.groups.length?data.groups.map(g=>'<button class="group '+(selected===g.jid?'active':'')+'" data-jid="'+esc(g.jid)+'">'+esc(g.name)+'<small>'+(g.enabled?'Protection enabled':'Protection disabled')+' · '+g.warningCount+' warnings</small></button>').join(''):'<div class="empty">No groups found. Connect WhatsApp and add the bot to a group.</div>';
+ document.querySelectorAll('[data-jid]').forEach(b=>b.addEventListener('click',()=>choose(b.dataset.jid)));
+ if(selected){const g=data.groups.find(x=>x.jid===selected);if(g)showGroup(g);else selected=null;}
+}
+function showGroup(g){
+ $('details').hidden=false;$('groupName').textContent=g.name;$('groupId').textContent=g.jid;$('groupStatus').textContent=g.enabled?'ACTIVE':'DISABLED';
+ $('enabled').checked=g.enabled;$('antispam').checked=g.antispam;$('linkFilter').checked=g.linkFilter;
+ words=[...g.badWords];renderWords();
+ const members=[];
+ for(const [jid,count] of Object.entries(g.warnings||{}))members.push({jid,count,mutedUntil:g.mutedUntil?.[jid]||0});
+ for(const [jid,until] of Object.entries(g.mutedUntil||{}))if(!members.some(m=>m.jid===jid))members.push({jid,count:0,mutedUntil:until});
+ $('members').innerHTML=members.length?members.map(m=>'<div class="item"><div><strong>'+esc(m.jid)+'</strong><br><small>'+m.count+' warning(s) · '+(m.mutedUntil>Date.now()?'Muted until '+new Date(m.mutedUntil).toLocaleString():'Not muted')+'</small></div><div class="actions">'+(m.count?'<button class="secondary" data-clear-warn="'+esc(m.jid)+'">Clear warnings</button>':'')+(m.mutedUntil>Date.now()?'<button class="secondary" data-unmute="'+esc(m.jid)+'">Unmute</button>':'')+'</div></div>').join(''):'<div class="empty">No warning or mute records for this group.</div>';
+ document.querySelectorAll('[data-clear-warn]').forEach(b=>b.addEventListener('click',()=>memberAction('clearWarnings',b.dataset.clearWarn)));
+ document.querySelectorAll('[data-unmute]').forEach(b=>b.addEventListener('click',()=>memberAction('unmute',b.dataset.unmute)));
+ $('logs').innerHTML=g.logs.length?g.logs.slice().reverse().map(x=>'<div class="item"><div>'+esc(x.line)+'<br><small>'+esc(new Date(x.at).toLocaleString())+'</small></div></div>').join(''):'<div class="empty">No moderation logs yet.</div>';
+}
+function renderWords(){$('wordCount').textContent=words.length+' words';$('words').innerHTML=words.length?words.map((w,i)=>'<div class="item"><span>'+esc(w)+'</span><button class="danger" data-remove-word="'+i+'">Remove</button></div>').join(''):'<div class="empty">No blocked words configured.</div>';document.querySelectorAll('[data-remove-word]').forEach(b=>b.addEventListener('click',()=>{words.splice(Number(b.dataset.removeWord),1);renderWords();}));}
+function choose(jid){selected=jid;render();}
+async function memberAction(action,member){try{await api('/api/action',{method:'POST',body:JSON.stringify({group:selected,action,member})});notice('Member settings updated.');await refresh();}catch(e){notice(e.message,true);}}
+async function refresh(){try{data=await api('/api/dashboard');render();}catch(e){notice('Dashboard error: '+e.message,true);}}
+$('addWord').addEventListener('click',()=>{const w=$('wordInput').value.trim().toLowerCase();if(w&&!words.includes(w)){words.push(w);$('wordInput').value='';renderWords();}});
+$('saveSettings').addEventListener('click',async()=>{try{await api('/api/group-settings',{method:'POST',body:JSON.stringify({group:selected,enabled:$('enabled').checked,antispam:$('antispam').checked,linkFilter:$('linkFilter').checked,badWords:words})});notice('Settings saved.');await refresh();}catch(e){notice(e.message,true);}});
+refresh();setInterval(refresh,15000);
+</script>
+</body></html>
