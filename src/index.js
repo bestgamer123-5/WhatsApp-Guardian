@@ -19,6 +19,12 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(AUTH_DIR, { recursive: true });
 
 const DB_FILE = path.join(DATA_DIR, "groups.json");
+const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+let primaryGroup = null;
+try {
+  const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
+  primaryGroup = settings.primaryGroup ?? null;
+} catch {}
 let currentQr = null;
 let whatsappConnected = false;
 
@@ -327,8 +333,36 @@ async function start() {
             "!logs\n" +
             "!gone — disable Guardian in a selected group\n" +
             "!add — enable Guardian in a selected group\n" +
-            "!dash — show the global dashboard"
+            "!dash — show the global dashboard\n" +
+            "!first — make this the primary group\n" +
+            "!resetall — reset protection settings in every group"
           }, { quoted: msg });
+        } else if (cmd === "first") {
+          primaryGroup = group;
+          fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ primaryGroup }, null, 2));
+          await sock.sendMessage(group, { text: "This group is now WhatsApp Guardian's primary group." }, { quoted: msg });
+          log(group, "Set as the primary group.");
+        } else if (cmd === "resetall" || cmd === "resetprotection") {
+          const groupIds = new Set(Object.keys(db).filter(jid => jid.endsWith("@g.us")));
+          try {
+            const participating = await sock.groupFetchAllParticipating();
+            for (const jid of Object.keys(participating ?? {})) groupIds.add(jid);
+          } catch (error) {
+            await sock.sendMessage(group, { text: `Could not retrieve all joined groups: ${error.message}. No settings were reset.` }, { quoted: msg });
+            continue;
+          }
+          for (const jid of groupIds) {
+            const wasEnabled = db[jid]?.enabled;
+            db[jid] = {
+              ...defaultGroup(),
+              antispam: false,
+              linkFilter: false,
+              enabled: wasEnabled
+            };
+          }
+          saveDb();
+          await sock.sendMessage(group, { text: `Reset protection settings in ${groupIds.size} groups. Anti-spam and link filtering are OFF, bad-word lists and warning/mute history are cleared. Guardian's enabled/disabled status in each group is unchanged. Use !antispam on or !links on to re-enable protection.` }, { quoted: msg });
+          console.log(`[global-reset] Protection settings reset in ${groupIds.size} groups by ${sender}`);
         } else if (cmd === "dashboard" || cmd === "dash") {
           const participating = await sock.groupFetchAllParticipating();
           const allGroups = Object.entries(participating ?? {});
@@ -339,7 +373,7 @@ async function start() {
             if (gs.enabled === false) disabledCount++; else enabledCount++;
             totalWarnings += Object.values(gs.warnings ?? {}).reduce((sum, count) => sum + Number(count || 0), 0);
             activeMutes += Object.values(gs.mutedUntil ?? {}).filter(until => until > now).length;
-            groupLines.push(`${gs.enabled === false ? "OFF" : "ON"} — ${info.subject || jid} | spam ${gs.antispam ? "ON" : "OFF"} | links ${gs.linkFilter ? "ON" : "OFF"}`);
+            groupLines.push(`${gs.enabled === false ? "OFF" : "ON"} — ${info.subject || jid}${primaryGroup === jid ? " [PRIMARY]" : ""} | spam ${gs.antispam ? "ON" : "OFF"} | links ${gs.linkFilter ? "ON" : "OFF"}`);
           }
           const dashboardText =
             `WHATSAPP GUARDIAN — GLOBAL DASHBOARD\n\n` +
