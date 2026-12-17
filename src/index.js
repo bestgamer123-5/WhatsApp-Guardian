@@ -185,6 +185,121 @@ async function start() {
     getMessage: async key => pollMessages.get(pollMessageKey(key))
   });
 
+
+  // Interactive server-console command interface. Console commands never send
+  // command text or confirmations into WhatsApp groups.
+  const readline = await import("node:readline");
+  const terminal = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
+  let terminalSelection = null;
+  const fetchGroups = async () => {
+    const participating = await sock.groupFetchAllParticipating();
+    return Object.entries(participating ?? {}).map(([jid, info]) => ({ jid, name: info.subject || jid }));
+  };
+  const printGroups = (groups) => groups.forEach((g, i) => console.log(`${i + 1}. ${g.name} — ${g.jid}`));
+  const terminalDashboard = async () => {
+    const groups = await fetchGroups();
+    let enabled = 0, disabled = 0, warnings = 0, mutes = 0;
+    console.log("\\nWHATSAPP GUARDIAN — GLOBAL DASHBOARD");
+    console.log(`WhatsApp connection: ${whatsappConnected ? "CONNECTED" : "DISCONNECTED"}`);
+    for (const g of groups) {
+      const st = stateFor(g.jid);
+      if (st.enabled === false) disabled++; else enabled++;
+      warnings += Object.values(st.warnings ?? {}).reduce((n, x) => n + Number(x || 0), 0);
+      mutes += Object.values(st.mutedUntil ?? {}).filter(x => x > Date.now()).length;
+    }
+    console.log(`Groups monitored: ${enabled} | Disabled: ${disabled} | Warnings: ${warnings} | Active soft-mutes: ${mutes}`);
+    for (const g of groups) {
+      const st = stateFor(g.jid);
+      console.log(`${st.enabled === false ? "OFF" : "ON"} ${g.name}${primaryGroup === g.jid ? " [PRIMARY]" : ""} | spam ${st.antispam ? "ON" : "OFF"} | links ${st.linkFilter ? "ON" : "OFF"} | bad words ${(st.badWords ?? []).length}`);
+    }
+  };
+  const runTerminalCommand = async (line) => {
+    const parts = line.trim().split(/\\s+/);
+    const cmd = (parts.shift() || "").replace(/^!/, "").toLowerCase();
+    const args = parts;
+    if (!cmd) return;
+    try {
+      if (terminalSelection && /^\\d+$/.test(cmd)) {
+        const idx = Number(cmd) - 1;
+        if (terminalSelection.expires < Date.now() || idx < 0 || idx >= terminalSelection.groups.length) {
+          console.log("Selection expired or invalid. Run the command again.");
+        } else {
+          const chosen = terminalSelection.groups[idx];
+          if (terminalSelection.action === "first") {
+            primaryGroup = chosen.jid;
+            fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ primaryGroup }, null, 2));
+            console.log(`Primary group set to: ${chosen.name}`);
+          } else {
+            stateFor(chosen.jid).enabled = terminalSelection.action === "add";
+            saveDb();
+            console.log(`Guardian ${terminalSelection.action === "add" ? "enabled" : "disabled"} in: ${chosen.name}`);
+          }
+        }
+        terminalSelection = null;
+        return;
+      }
+      if (cmd === "help") {
+        console.log("Console commands: !groups, !dash, !resetall, !first, !gone, !add, !antispam on|off [group-number], !links on|off [group-number], !badword add|remove WORD [group-number], !mute JID DURATION [group-number], !unmute JID [group-number], !warnings JID [group-number], !logs [group-number], !remove JID [group-number]. Use a group number from !groups for group-specific commands.");
+      } else if (cmd === "groups") {
+        const groups = await fetchGroups();
+        printGroups(groups);
+      } else if (cmd === "dash" || cmd === "dashboard") {
+        await terminalDashboard();
+      } else if (cmd === "resetall" || cmd === "resetprotection") {
+        const groups = await fetchGroups();
+        const ids = new Set([...Object.keys(db).filter(x => x.endsWith("@g.us")), ...groups.map(g => g.jid)]);
+        for (const jid of ids) {
+          const wasEnabled = db[jid]?.enabled;
+          db[jid] = { ...defaultGroup(), antispam: false, linkFilter: false, enabled: wasEnabled };
+        }
+        saveDb();
+        console.log(`Reset protection in ${ids.size} groups. Anti-spam/link filter OFF; bad-word lists, warnings and mute history cleared. Group enabled/disabled states preserved.`);
+      } else if (["first", "gone", "add"].includes(cmd)) {
+        const groups = await fetchGroups();
+        if (!groups.length) { console.log("No joined groups found."); return; }
+        terminalSelection = { action: cmd, groups, expires: Date.now() + 120000 };
+        console.log(cmd === "first" ? "Choose the primary group:" : cmd === "gone" ? "Choose a group to disable Guardian in:" : "Choose a group to enable Guardian in:");
+        printGroups(groups);
+        console.log("Type the number within 2 minutes.");
+      } else {
+        const groups = await fetchGroups();
+        const groupIndex = args.length && /^\\d+$/.test(args[args.length - 1]) ? Number(args[args.length - 1]) - 1 : (primaryGroup ? groups.findIndex(g => g.jid === primaryGroup) : 0);
+        if (["antispam", "links", "badword", "mute", "unmute", "warnings", "logs", "remove"].includes(cmd)) {
+          if (groupIndex < 0 || groupIndex >= groups.length) { console.log("No valid target group. Run !groups and specify its number at the end."); return; }
+          const group = groups[groupIndex].jid;
+          const st = stateFor(group);
+          if (cmd === "antispam" && ["on", "off"].includes(args[0])) { st.antispam = args[0] === "on"; saveDb(); console.log(`Anti-spam ${args[0]} in ${groups[groupIndex].name}`); }
+          else if (cmd === "links" && ["on", "off"].includes(args[0])) { st.linkFilter = args[0] === "on"; saveDb(); console.log(`Link filter ${args[0]} in ${groups[groupIndex].name}`); }
+          else if (cmd === "badword" && ["add", "remove"].includes(args[0]) && args.length >= 2) {
+            const word = args.slice(1, /^\\d+$/.test(args[args.length - 1]) ? -1 : undefined).join(" ").toLowerCase();
+            if (args[0] === "add" && !st.badWords.includes(word)) st.badWords.push(word);
+            if (args[0] === "remove") st.badWords = st.badWords.filter(w => w !== word);
+            saveDb(); console.log(`Bad-word list updated in ${groups[groupIndex].name}`);
+          } else if (cmd === "mute" && args.length >= 2) {
+            const duration = parseDuration(args[1]);
+            if (!duration) { console.log("Usage: !mute MEMBER_JID 30m [group-number]"); return; }
+            st.mutedUntil[normalize(args[0].includes("@") ? args[0] : args[0] + "@s.whatsapp.net")] = Date.now() + duration;
+            saveDb(); console.log(`Soft mute applied in ${groups[groupIndex].name}`);
+          } else if (cmd === "unmute" && args[0]) {
+            delete st.mutedUntil[normalize(args[0].includes("@") ? args[0] : args[0] + "@s.whatsapp.net")];
+            saveDb(); console.log(`Soft mute cleared in ${groups[groupIndex].name}`);
+          } else if (cmd === "warnings" && args[0]) {
+            const who = normalize(args[0].includes("@") ? args[0] : args[0] + "@s.whatsapp.net");
+            console.log(`Warnings for ${who}: ${st.warnings[who] ?? 0}`);
+          } else if (cmd === "logs") {
+            for (const entry of (st.logs ?? []).slice(-20)) console.log(`${entry.at} ${entry.line}`);
+          } else if (cmd === "remove" && args[0]) {
+            const who = normalize(args[0].includes("@") ? args[0] : args[0] + "@s.whatsapp.net");
+            await sock.groupParticipantsUpdate(group, [who], "remove");
+            console.log(`Removal request sent for ${who} in ${groups[groupIndex].name}`);
+          } else console.log("Invalid arguments. Run !help.");
+        } else console.log("Unknown command. Run !help.");
+      }
+    } catch (error) { console.error(`Command failed: ${error.message}`); }
+  };
+  terminal.on("line", line => { runTerminalCommand(line); });
+  console.log("Console command interface ready. Type !help for commands.");
+
   sock.ev.on("creds.update", saveCreds);
 
   // Store poll messages so Baileys can decrypt and aggregate votes.
