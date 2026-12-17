@@ -138,9 +138,12 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
     }
     if ((req.url === "/api/group-settings" || req.url === "/api/action") && req.method === "POST") {
       try {
-        if (req.headers.origin && req.headers.host && new URL(req.headers.origin).host !== req.headers.host) {
+        let originHost = "";
+        try { originHost = req.headers.origin ? new URL(req.headers.origin).host : ""; }
+        catch {}
+        if (!originHost || !req.headers.host || originHost !== req.headers.host) {
           res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ error: "Cross-origin requests are not allowed." }));
+          res.end(JSON.stringify({ error: "A same-origin dashboard request is required." }));
           return;
         }
         const chunks = [];
