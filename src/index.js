@@ -27,6 +27,7 @@ try {
 } catch {}
 let currentQr = null;
 let whatsappConnected = false;
+let dashboardSocket = null;
 
 function safeEqual(a, b) {
   const aa = Buffer.from(a);
@@ -79,6 +80,98 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
     if (req.url === "/health") {
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("WhatsApp Guardian website is running.");
+      return;
+    }
+    if (req.url === "/dashboard" || req.url === "/dashboard/") {
+      try {
+        const dashboardPage = fs.readFileSync(path.join(process.cwd(), "public", "dashboard.html"), "utf8");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(dashboardPage);
+      } catch (error) {
+        res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Dashboard file is missing: " + error.message);
+      }
+      return;
+    }
+    if (req.url === "/api/dashboard" && req.method === "GET") {
+      let remoteGroups = {};
+      if (dashboardSocket && whatsappConnected) {
+        try { remoteGroups = await dashboardSocket.groupFetchAllParticipating() ?? {}; }
+        catch (error) { console.error("Dashboard group refresh failed:", error.message); }
+      }
+      const groupIds = new Set([...Object.keys(db), ...Object.keys(remoteGroups)].filter(jid => jid.endsWith("@g.us")));
+      const groups = [...groupIds].map(jid => {
+        const state = stateFor(jid);
+        const warnings = state.warnings ?? {};
+        const mutedUntil = state.mutedUntil ?? {};
+        return {
+          jid,
+          name: remoteGroups[jid]?.subject || jid,
+          enabled: state.enabled !== false,
+          antispam: Boolean(state.antispam),
+          linkFilter: Boolean(state.linkFilter),
+          badWords: Array.isArray(state.badWords) ? state.badWords : [],
+          warnings,
+          mutedUntil,
+          warningCount: Object.values(warnings).reduce((sum, value) => sum + Number(value || 0), 0),
+          activeMutes: Object.values(mutedUntil).filter(until => Number(until) > Date.now()).length,
+          logs: Array.isArray(state.logs) ? state.logs.slice(-30) : []
+        };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ connected: whatsappConnected, groups }));
+      return;
+    }
+    if ((req.url === "/api/group-settings" || req.url === "/api/action") && req.method === "POST") {
+      try {
+        if (req.headers.origin && req.headers.host && new URL(req.headers.origin).host !== req.headers.host) {
+          res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ error: "Cross-origin requests are not allowed." }));
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 16384) throw new Error("Request body is too large.");
+          chunks.push(chunk);
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        const group = body.group;
+        if (typeof group !== "string" || !group.endsWith("@g.us")) throw new Error("Invalid group.");
+        const state = stateFor(group);
+        if (req.url === "/api/group-settings") {
+          if (typeof body.enabled !== "boolean" || typeof body.antispam !== "boolean" || typeof body.linkFilter !== "boolean") {
+            throw new Error("Invalid protection settings.");
+          }
+          if (!Array.isArray(body.badWords) || body.badWords.length > 100 || body.badWords.some(word => typeof word !== "string" || !word.trim() || word.length > 80)) {
+            throw new Error("Blocked words must be a list of up to 100 words (80 characters each).");
+          }
+          state.enabled = body.enabled;
+          state.antispam = body.antispam;
+          state.linkFilter = body.linkFilter;
+          state.badWords = [...new Set(body.badWords.map(word => word.trim().toLowerCase()))];
+          saveDb();
+        } else {
+          if (typeof body.member !== "string" || !body.member.includes("@")) throw new Error("Invalid member.");
+          const member = normalize(body.member);
+          if (body.action === "clearWarnings") {
+            delete state.warnings[member];
+            log(group, `Warnings cleared for ${member} from the web dashboard.`);
+          } else if (body.action === "unmute") {
+            delete state.mutedUntil[member];
+            log(group, `Soft mute cleared for ${member} from the web dashboard.`);
+          } else {
+            throw new Error("Unsupported moderation action.");
+          }
+          saveDb();
+        }
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (error) {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: error.message }));
+      }
       return;
     }
     if (req.url === "/api/state") {
@@ -208,6 +301,7 @@ async function start() {
     syncFullHistory: false,
     getMessage: async key => pollMessages.get(pollMessageKey(key))
   });
+  dashboardSocket = sock;
 
 
   // Interactive server-console command interface. Console commands never send
