@@ -196,6 +196,7 @@ async function start() {
   });
 
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    console.log(`[message-event] type=${type} count=${messages?.length ?? 0}`);
     // Baileys may emit messages sent by this linked account as "append".
     if (type !== "notify" && type !== "append") return;
     for (const msg of messages) {
@@ -204,6 +205,7 @@ async function start() {
 
       const sender = msg.key.fromMe ? normalize(sock.user?.id) : senderOf(msg);
       const body = textOf(msg).trim();
+      console.log(`[message] group=${group} fromMe=${Boolean(msg.key.fromMe)} sender=${sender} body=${JSON.stringify(body)}`);
       const s = stateFor(group);
       const now = Date.now();
 
