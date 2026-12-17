@@ -69,7 +69,12 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
       res.end("Authentication required");
       return;
     }
-    if (req.url === "/health") {\n      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });\n      res.end("WhatsApp Guardian website is running.");\n      return;\n    }\n    if (req.url === "/api/state") {
+    if (req.url === "/health") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("WhatsApp Guardian website is running.");
+      return;
+    }
+    if (req.url === "/api/state") {
       let qrData = null;
       if (currentQr) {
         try { qrData = await QRCode.toDataURL(currentQr, { margin: 2, width: 360 }); }
