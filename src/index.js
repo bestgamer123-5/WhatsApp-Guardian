@@ -199,7 +199,7 @@ async function start() {
   const terminalDashboard = async () => {
     const groups = await fetchGroups();
     let enabled = 0, disabled = 0, warnings = 0, mutes = 0;
-    console.log("\\nWHATSAPP GUARDIAN — GLOBAL DASHBOARD");
+    console.log("\nWHATSAPP GUARDIAN — GLOBAL DASHBOARD");
     console.log(`WhatsApp connection: ${whatsappConnected ? "CONNECTED" : "DISCONNECTED"}`);
     for (const g of groups) {
       const st = stateFor(g.jid);
@@ -214,12 +214,12 @@ async function start() {
     }
   };
   const runTerminalCommand = async (line) => {
-    const parts = line.trim().split(/\\s+/);
+    const parts = line.trim().split(/\s+/);
     const cmd = (parts.shift() || "").replace(/^!/, "").toLowerCase();
     const args = parts;
     if (!cmd) return;
     try {
-      if (terminalSelection && /^\\d+$/.test(cmd)) {
+      if (terminalSelection && /^\d+$/.test(cmd)) {
         const idx = Number(cmd) - 1;
         if (terminalSelection.expires < Date.now() || idx < 0 || idx >= terminalSelection.groups.length) {
           console.log("Selection expired or invalid. Run the command again.");
@@ -263,7 +263,7 @@ async function start() {
         console.log("Type the number within 2 minutes.");
       } else {
         const groups = await fetchGroups();
-        const groupIndex = args.length && /^\\d+$/.test(args[args.length - 1]) ? Number(args[args.length - 1]) - 1 : (primaryGroup ? groups.findIndex(g => g.jid === primaryGroup) : 0);
+        const groupIndex = args.length && /^\d+$/.test(args[args.length - 1]) ? Number(args[args.length - 1]) - 1 : (primaryGroup ? groups.findIndex(g => g.jid === primaryGroup) : 0);
         if (["antispam", "links", "badword", "mute", "unmute", "warnings", "logs", "remove"].includes(cmd)) {
           if (groupIndex < 0 || groupIndex >= groups.length) { console.log("No valid target group. Run !groups and specify its number at the end."); return; }
           const group = groups[groupIndex].jid;
@@ -271,7 +271,7 @@ async function start() {
           if (cmd === "antispam" && ["on", "off"].includes(args[0])) { st.antispam = args[0] === "on"; saveDb(); console.log(`Anti-spam ${args[0]} in ${groups[groupIndex].name}`); }
           else if (cmd === "links" && ["on", "off"].includes(args[0])) { st.linkFilter = args[0] === "on"; saveDb(); console.log(`Link filter ${args[0]} in ${groups[groupIndex].name}`); }
           else if (cmd === "badword" && ["add", "remove"].includes(args[0]) && args.length >= 2) {
-            const word = args.slice(1, /^\\d+$/.test(args[args.length - 1]) ? -1 : undefined).join(" ").toLowerCase();
+            const word = args.slice(1, /^\d+$/.test(args[args.length - 1]) ? -1 : undefined).join(" ").toLowerCase();
             if (args[0] === "add" && !st.badWords.includes(word)) st.badWords.push(word);
             if (args[0] === "remove") st.badWords = st.badWords.filter(w => w !== word);
             saveDb(); console.log(`Bad-word list updated in ${groups[groupIndex].name}`);
