@@ -304,24 +304,29 @@ async function start() {
             "!logs\n" +
             "!gone — disable Guardian in a selected group\n" +
             "!add — enable Guardian in a selected group\n" +
-            "!dashboard — show this group’s moderation status"
+            "!dash — show the global dashboard"
           }, { quoted: msg });
-        } else if (cmd === "dashboard") {
-          const activeMutes = Object.entries(s.mutedUntil).filter(([, until]) => until > now);
-          const warningEntries = Object.entries(s.warnings).filter(([, count]) => count > 0);
-          const totalWarnings = warningEntries.reduce((sum, [, count]) => sum + count, 0);
-          const recentLogs = s.logs.slice(-5).map(entry => `• ${entry.line}`).join("\n") || "No recent moderation events.";
+        } else if (cmd === "dashboard" || cmd === "dash") {
+          const participating = await sock.groupFetchAllParticipating();
+          const allGroups = Object.entries(participating ?? {});
+          let enabledCount = 0, disabledCount = 0, totalWarnings = 0, activeMutes = 0;
+          const groupLines = [];
+          for (const [jid, info] of allGroups) {
+            const gs = stateFor(jid);
+            if (gs.enabled === false) disabledCount++; else enabledCount++;
+            totalWarnings += Object.values(gs.warnings ?? {}).reduce((sum, count) => sum + Number(count || 0), 0);
+            activeMutes += Object.values(gs.mutedUntil ?? {}).filter(until => until > now).length;
+            groupLines.push(`${gs.enabled === false ? "OFF" : "ON"} — ${info.subject || jid} | spam ${gs.antispam ? "ON" : "OFF"} | links ${gs.linkFilter ? "ON" : "OFF"}`);
+          }
           const dashboardText =
-            `WHATSAPP GUARDIAN — DASHBOARD\n\n` +
-            `Group: ${metadata.subject || group}\n` +
-            `Guardian: ${s.enabled === false ? "DISABLED" : "ENABLED"}\n` +
-            `Anti-spam: ${s.antispam ? "ON" : "OFF"}\n` +
-            `Link filter: ${s.linkFilter ? "ON" : "OFF"}\n` +
-            `Blocked words: ${s.badWords.length}\n` +
-            `Warnings issued: ${totalWarnings} across ${warningEntries.length} members\n` +
-            `Active soft-mutes: ${activeMutes.length}\n\n` +
-            `Recent activity:\n${recentLogs}\n\n` +
-            `Commands: !help, !gone, !add, !mute, !unmute, !warnings, !antispam, !links, !badword, !remove, !logs`;
+            `WHATSAPP GUARDIAN — GLOBAL DASHBOARD\n\n` +
+            `WhatsApp connection: ${whatsappConnected ? "CONNECTED" : "DISCONNECTED"}\n` +
+            `Groups monitored: ${enabledCount}\n` +
+            `Groups disabled: ${disabledCount}\n` +
+            `Warnings recorded: ${totalWarnings}\n` +
+            `Active soft-mutes: ${activeMutes}\n\n` +
+            `GROUP STATUS\n${groupLines.join("\n") || "No groups found."}\n\n` +
+            `Commands: !help, !gone, !add, !dash, !mute, !unmute, !warnings, !antispam, !links, !badword, !remove, !logs`;
           await sock.sendMessage(group, { text: dashboardText.slice(0, 3500) }, { quoted: msg });
         } else if (cmd === "mute") {
           const duration = parseDuration(args[0]);
