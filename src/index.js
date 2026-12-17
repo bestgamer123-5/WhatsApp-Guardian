@@ -109,6 +109,7 @@ function loadDb() {
   catch { return {}; }
 }
 const db = loadDb();
+const pendingGoneSelections = new Map();
 // Apply moderation defaults to every group already seen by the bot.
 for (const group of Object.keys(db)) {
   db[group].antispam = true;
@@ -208,6 +209,7 @@ async function start() {
       console.log(`[message] group=${group} fromMe=${Boolean(msg.key.fromMe)} sender=${sender} body=${JSON.stringify(body)}`);
       const s = stateFor(group);
       const now = Date.now();
+      if (s.enabled === false) continue;
 
       // A soft mute deletes messages from the selected member until expiry.
       const mutedUntil = s.mutedUntil[sender] ?? 0;
@@ -236,7 +238,40 @@ async function start() {
         const targets = mentionList(msg).map(normalize);
         const target = targets[0];
 
-        if (cmd === "help") {
+        if (cmd === "gone") {
+          if (!args[0]) {
+            try {
+              const participating = await sock.groupFetchAllParticipating();
+              const groups = Object.entries(participating ?? {}).map(([jid, info]) => ({ jid, name: info.subject || jid }));
+              if (!groups.length) {
+                await sock.sendMessage(group, { text: "I couldn't find any groups to list." }, { quoted: msg });
+                continue;
+              }
+              const list = groups.map((item, index) => `${index + 1}. ${item.name}`).join("\\n");
+              pendingGoneSelections.set(sender, { origin: group, groups, expires: Date.now() + 120000 });
+              await sock.sendMessage(group, { text: `Choose the group to disable by replying with !gone NUMBER within 2 minutes:\\n\\n${list}` }, { quoted: msg });
+            } catch (error) {
+              await sock.sendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
+            }
+          } else {
+            const pending = pendingGoneSelections.get(sender);
+            const index = Number(args[0]) - 1;
+            if (!pending || pending.origin !== group || pending.expires < Date.now()) {
+              pendingGoneSelections.delete(sender);
+              await sock.sendMessage(group, { text: "No active group list. Send !gone first." }, { quoted: msg });
+            } else if (!Number.isInteger(index) || index < 0 || index >= pending.groups.length) {
+              await sock.sendMessage(group, { text: `Choose a number from 1 to ${pending.groups.length}.` }, { quoted: msg });
+            } else {
+              const selected = pending.groups[index];
+              const selectedState = stateFor(selected.jid);
+              selectedState.enabled = false;
+              saveDb();
+              pendingGoneSelections.delete(sender);
+              await sock.sendMessage(group, { text: `Disabled WhatsApp Guardian in "${selected.name}". The bot will stay in that group; it will not leave.` }, { quoted: msg });
+              console.log(`[group-disabled] ${selected.jid} (${selected.name}) by ${sender}`);
+            }
+          }
+        } else if (cmd === "help") {
           await sock.sendMessage(group, { text:
             "WhatsApp Guardian commands:\n" +
             "!mute @member 30m — soft-mute (delete their messages)\n" +
