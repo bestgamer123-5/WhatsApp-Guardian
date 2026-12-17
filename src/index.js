@@ -2,7 +2,8 @@ import makeWASocket, {
   DisconnectReason,
   fetchLatestWaWebVersion,
   useMultiFileAuthState,
-  jidNormalizedUser
+  jidNormalizedUser,
+  getAggregateVotesInPollMessage
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import qrcode from "qrcode-terminal";
@@ -110,6 +111,9 @@ function loadDb() {
 }
 const db = loadDb();
 const pendingGoneSelections = new Map();
+const pollMessages = new Map();
+const activeModerationPolls = new Map();
+const pollMessageKey = key => `${key.remoteJid}:${key.id}`;
 // Apply moderation defaults to every group already seen by the bot.
 for (const group of Object.keys(db)) {
   db[group].antispam = true;
@@ -171,10 +175,29 @@ async function start() {
     printQRInTerminal: false,
     browser: ["WhatsApp Guardian", "Chrome", "1.0.0"],
     markOnlineOnConnect: false,
-    syncFullHistory: false
+    syncFullHistory: false,
+    getMessage: async key => pollMessages.get(pollMessageKey(key))
   });
 
   sock.ev.on("creds.update", saveCreds);
+
+  // Store poll messages so Baileys can decrypt and aggregate votes.
+  sock.ev.on("messages.update", async updates => {
+    for (const { key, update } of updates) {
+      if (!update.pollUpdates) continue;
+      const poll = activeModerationPolls.get(pollMessageKey(key));
+      const pollMessage = pollMessages.get(pollMessageKey(key));
+      if (!poll || !pollMessage) continue;
+      try {
+        poll.votes = getAggregateVotesInPollMessage({
+          message: pollMessage,
+          pollUpdates: update.pollUpdates
+        });
+      } catch (error) {
+        console.error("Could not read moderation poll votes:", error.message);
+      }
+    }
+  });
   sock.ev.on("connection.update", update => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
@@ -418,6 +441,81 @@ async function start() {
           s.warnings[sender] = (s.warnings[sender] ?? 0) + 1;
           log(group, `Deleted message from ${sender}: ${reason}; warning ${s.warnings[sender]}.`);
           await sock.sendMessage(group, { text: `⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${s.warnings[sender]}.`, mentions: [sender] });
+
+          // Ask the group to choose a proportionate moderation action for repeated flooding.
+          if (reason === "message flood" || reason === "repeated message") {
+            const pollId = `${group}:${sender}`;
+            if (!activeModerationPolls.has(pollId)) {
+              const pollOptions = [
+                "Soft-mute for 10 minutes",
+                "Temporarily remove, then try to re-add",
+                "Keep member (no extra action)"
+              ];
+              const pollMessage = await sock.sendMessage(group, {
+                poll: {
+                  name: `How should moderators handle @${sender.split("@")[0]} after repeated spam?`,
+                  values: pollOptions,
+                  selectableCount: 1
+                },
+                mentions: [sender]
+              });
+              if (pollMessage?.key?.id) {
+                const key = pollMessage.key;
+                const messageKey = pollMessageKey(key);
+                pollMessages.set(messageKey, pollMessage);
+                const pollState = { group, sender, votes: [], options: pollOptions };
+                activeModerationPolls.set(messageKey, pollState);
+                activeModerationPolls.set(pollId, { messageKey, pollState });
+                setTimeout(async () => {
+                  try {
+                    const current = activeModerationPolls.get(pollId);
+                    if (!current) return;
+                    const state = current.pollState;
+                    const counts = state.options.map(name => ({
+                      name,
+                      count: state.votes.find(v => v.name === name)?.voters?.length ?? 0
+                    }));
+                    activeModerationPolls.delete(current.messageKey);
+                    activeModerationPolls.delete(pollId);
+                    pollMessages.delete(current.messageKey);
+                    const ranked = [...counts].sort((a, b) => b.count - a.count);
+                    const totalVotes = counts.reduce((sum, item) => sum + item.count, 0);
+                    if (!totalVotes || ranked[0].count === ranked[1].count) {
+                      await sock.sendMessage(group, { text: "Spam moderation poll closed with no clear majority. No additional action was taken." });
+                      return;
+                    }
+                    if (ranked[0].name === pollOptions[0]) {
+                      stateFor(group).mutedUntil[sender] = Date.now() + 10 * 60 * 1000;
+                      saveDb();
+                      await sock.sendMessage(group, { text: `Poll result: @${sender.split("@")[0]} has been soft-muted for 10 minutes. Their messages will be deleted.`, mentions: [sender] });
+                    } else if (ranked[0].name === pollOptions[1]) {
+                      const metadata = await sock.groupMetadata(group);
+                      if (!isAdmin(metadata, normalize(sock.user?.id))) {
+                        await sock.sendMessage(group, { text: "Poll result was temporary removal, but the bot is not a group admin. No removal was made." });
+                        return;
+                      }
+                      await sock.groupParticipantsUpdate(group, [sender], "remove");
+                      await sock.sendMessage(group, { text: `Poll result: @${sender.split("@")[0]} was temporarily removed. I'll try to add them back in 10 minutes; WhatsApp privacy settings may prevent it.`, mentions: [sender] });
+                      setTimeout(async () => {
+                        try {
+                          await sock.groupParticipantsUpdate(group, [sender], "add");
+                          await sock.sendMessage(group, { text: `Re-add request sent for @${sender.split("@")[0]}.`, mentions: [sender] });
+                        } catch (error) {
+                          await sock.sendMessage(group, { text: `Could not re-add @${sender.split("@")[0]}: ${error.message}. A group admin may need to invite them.`, mentions: [sender] });
+                        }
+                      }, 10 * 60 * 1000);
+                    } else {
+                      await sock.sendMessage(group, { text: "Poll result: keep the member. No additional action was taken." });
+                    }
+                  } catch (error) {
+                    console.error("Moderation poll finalization failed:", error);
+                    await sock.sendMessage(group, { text: `Moderation poll could not be completed: ${error.message}` });
+                  }
+                }, 60 * 1000);
+                await sock.sendMessage(group, { text: "A 60-second moderation poll is open. The result will be applied automatically." });
+              }
+            }
+          }
         } catch (e) {
           log(group, `Moderation action failed for ${sender}: ${e.message}`);
         }
