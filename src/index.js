@@ -140,6 +140,8 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         const group = body.group;
         if (typeof group !== "string" || !group.endsWith("@g.us")) throw new Error("Invalid group.");
         const state = stateFor(group);
+        state.warnings ??= {};
+        state.mutedUntil ??= {};
         if (req.url === "/api/group-settings") {
           if (typeof body.enabled !== "boolean" || typeof body.antispam !== "boolean" || typeof body.linkFilter !== "boolean") {
             throw new Error("Invalid protection settings.");
