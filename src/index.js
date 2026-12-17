@@ -247,9 +247,9 @@ async function start() {
                 await sock.sendMessage(group, { text: "I couldn't find any groups to list." }, { quoted: msg });
                 continue;
               }
-              const list = groups.map((item, index) => `${index + 1}. ${item.name}`).join("\\n");
+              const list = groups.map((item, index) => `${index + 1}. ${item.name}`).join("\n");
               pendingGoneSelections.set(sender, { origin: group, groups, expires: Date.now() + 120000 });
-              await sock.sendMessage(group, { text: `Choose the group to disable by replying with !gone NUMBER within 2 minutes:\\n\\n${list}` }, { quoted: msg });
+              await sock.sendMessage(group, { text: `Choose the group to disable by replying with !gone NUMBER within 2 minutes:\n\n${list}` }, { quoted: msg });
             } catch (error) {
               await sock.sendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
             }
@@ -280,7 +280,8 @@ async function start() {
             "!antispam on|off\n" +
             "!links on|off\n" +
             "!badword add|remove WORD\n" +
-            "!logs"
+            "!logs\n" +
+            "!gone — list groups and choose one to disable"
           }, { quoted: msg });
         } else if (cmd === "mute") {
           const duration = parseDuration(args[0]);
