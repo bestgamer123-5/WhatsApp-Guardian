@@ -219,11 +219,12 @@ async function start() {
             await sock.sendMessage(group, { text: `Choose a number from 1 to ${pendingSelection.groups.length}.` }, { quoted: msg });
           } else {
             const selected = pendingSelection.groups[index];
-            stateFor(selected.jid).enabled = false;
+            stateFor(selected.jid).enabled = pendingSelection.action === "enable";
             saveDb();
             pendingGoneSelections.delete(sender);
-            await sock.sendMessage(group, { text: `Disabled WhatsApp Guardian in "${selected.name}". It will stay in that group.` }, { quoted: msg });
-            console.log(`[group-disabled] ${selected.jid} (${selected.name}) by ${sender}`);
+            const actionText = pendingSelection.action === "enable" ? "Enabled" : "Disabled";
+            await sock.sendMessage(group, { text: `${actionText} WhatsApp Guardian in "${selected.name}". It will stay in that group.` }, { quoted: msg });
+            console.log(`[group-${pendingSelection.action === "enable" ? "enabled" : "disabled"}] ${selected.jid} (${selected.name}) by ${sender}`);
           }
         }
         continue;
@@ -268,8 +269,8 @@ async function start() {
                 continue;
               }
               const list = groups.map((item, index) => `${index + 1}. ${item.name}`).join("\n");
-              pendingGoneSelections.set(sender, { origin: group, groups, expires: Date.now() + 120000 });
-              await sock.sendMessage(group, { text: `Choose the group to disable by replying with !gone NUMBER within 2 minutes:\n\n${list}` }, { quoted: msg });
+              pendingGoneSelections.set(sender, { origin: group, groups, action: "disable", expires: Date.now() + 120000 });
+              await sock.sendMessage(group, { text: `Choose the group to disable by sending its number within 2 minutes:\n\n${list}` }, { quoted: msg });
             } catch (error) {
               await sock.sendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
             }
@@ -301,8 +302,27 @@ async function start() {
             "!links on|off\n" +
             "!badword add|remove WORD\n" +
             "!logs\n" +
-            "!gone — list groups and choose one to disable"
+            "!gone — disable Guardian in a selected group\n" +
+            "!add — enable Guardian in a selected group\n" +
+            "!dashboard — show this group’s moderation status"
           }, { quoted: msg });
+        } else if (cmd === "dashboard") {
+          const activeMutes = Object.entries(s.mutedUntil).filter(([, until]) => until > now);
+          const warningEntries = Object.entries(s.warnings).filter(([, count]) => count > 0);
+          const totalWarnings = warningEntries.reduce((sum, [, count]) => sum + count, 0);
+          const recentLogs = s.logs.slice(-5).map(entry => `• ${entry.line}`).join("\n") || "No recent moderation events.";
+          const dashboardText =
+            `WHATSAPP GUARDIAN — DASHBOARD\n\n` +
+            `Group: ${metadata.subject || group}\n` +
+            `Guardian: ${s.enabled === false ? "DISABLED" : "ENABLED"}\n` +
+            `Anti-spam: ${s.antispam ? "ON" : "OFF"}\n` +
+            `Link filter: ${s.linkFilter ? "ON" : "OFF"}\n` +
+            `Blocked words: ${s.badWords.length}\n` +
+            `Warnings issued: ${totalWarnings} across ${warningEntries.length} members\n` +
+            `Active soft-mutes: ${activeMutes.length}\n\n` +
+            `Recent activity:\n${recentLogs}\n\n` +
+            `Commands: !help, !gone, !add, !mute, !unmute, !warnings, !antispam, !links, !badword, !remove, !logs`;
+          await sock.sendMessage(group, { text: dashboardText.slice(0, 3500) }, { quoted: msg });
         } else if (cmd === "mute") {
           const duration = parseDuration(args[0]);
           if (!target || !duration) {
@@ -349,18 +369,18 @@ async function start() {
             }
           }
         } else if (cmd === "add") {
-          const digits = (args[0] ?? "").replace(/\D/g, "");
-          if (digits.length < 8 || digits.length > 15) {
-            await sock.sendMessage(group, { text: "Usage: !add COUNTRYCODEPHONENUMBER (digits only)." }, { quoted: msg });
-          } else {
-            try {
-              const result = await sock.groupParticipantsUpdate(group, [`${digits}@s.whatsapp.net`], "add");
-              const status = result?.[0]?.status;
-              await sock.sendMessage(group, { text: status === "200" ? "Add request completed." : `Add result: ${status ?? "sent"}. WhatsApp privacy settings may require an invite link.` }, { quoted: msg });
-              log(group, `Add-member request for +${digits}; status ${status ?? "unknown"}.`);
-            } catch (error) {
-              await sock.sendMessage(group, { text: `Could not add that number. An invite link may be required: ${error.message}` }, { quoted: msg });
+          try {
+            const participating = await sock.groupFetchAllParticipating();
+            const groups = Object.entries(participating ?? {}).map(([jid, info]) => ({ jid, name: info.subject || jid }));
+            if (!groups.length) {
+              await sock.sendMessage(group, { text: "I couldn't find any groups the account has joined." }, { quoted: msg });
+            } else {
+              pendingGoneSelections.set(sender, { origin: group, groups, action: "enable", expires: Date.now() + 120000 });
+              const list = groups.map((item, index) => `${index + 1}. ${item.name}`).join("\n");
+              await sock.sendMessage(group, { text: `Choose the group where you want to enable WhatsApp Guardian. Send its number within 2 minutes:\n\n${list}` }, { quoted: msg });
             }
+          } catch (error) {
+            await sock.sendMessage(group, { text: `Couldn't retrieve the group list: ${error.message}` }, { quoted: msg });
           }
         } else if (cmd === "logs") {
           const lines = s.logs.slice(-8).map(x => `• ${x.line}`).join("\n") || "No moderation events yet.";
