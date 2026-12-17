@@ -369,9 +369,23 @@ async function start() {
     // Baileys may emit messages sent by this linked account as "append".
     if (type !== "notify" && type !== "append") return;
     for (const msg of messages) {
-      const group = msg.key.remoteJid;
-      if (!isGroup(group) || !msg.message) {
-        console.log(`[message-skip] remoteJid=${group ?? "(missing)"} participant=${msg.key.participant ?? "(missing)"} hasMessage=${Boolean(msg.message)}`);
+      const group = msg.key?.remoteJid;
+      if (!isGroup(group)) {
+        console.log(`[message-skip] not-group keys=${Object.keys(msg ?? {}).join(",")} remoteJid=${group ?? "(missing)"}`);
+        continue;
+      }
+      if (!msg.message) {
+        console.log("[message-missing] " + JSON.stringify({
+          keys: Object.keys(msg ?? {}),
+          key: msg.key,
+          messageStubType: msg.messageStubType ?? null,
+          messageStubParameters: msg.messageStubParameters ?? null,
+          messageTimestamp: msg.messageTimestamp ?? null,
+          pushName: msg.pushName ?? null,
+          status: msg.status ?? null,
+          participant: msg.participant ?? null,
+          hasRetryCount: msg.retryCount != null
+        }));
         continue;
       }
 
