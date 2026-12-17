@@ -231,6 +231,14 @@ const db = loadDb();
 const pendingGoneSelections = new Map();
 const pollMessages = new Map();
 const activeModerationPolls = new Map();
+const activeAbuseRuns = new Map();
+const abuseMessages = [
+  "Guardian test message: the group is active.",
+  "Random check-in: hope everyone is having a good day.",
+  "System note: this is a short admin-started test.",
+  "Random update: remember to check the group announcements.",
+  "Test complete soon. Thanks for your patience."
+];
 const lastDeleteAttempt = new Map();
 const DELETE_COOLDOWN_MS = 2000;
 function canAttemptDelete(group, sender) {
@@ -653,8 +661,45 @@ async function start() {
             "!add — enable Guardian in a selected group\n" +
             "!dash — show the global dashboard\n" +
             "!first — make this the primary group\n" +
-            "!resetall — reset protection settings in every group"
+            "!resetall — reset protection settings in every group\n" +
+            "!abuse — send up to 5 spaced random test messages\n" +
+            "!stopabuse — stop the active test"
           }, { quoted: msg });
+        } else if (cmd === "abuse") {
+          if (activeAbuseRuns.has(group)) {
+            await safeSendMessage(group, { text: "A test is already running here. Use !stopabuse to stop it." }, { quoted: msg });
+          } else {
+            let sent = 0;
+            const timer = setInterval(async () => {
+              if (sent >= abuseMessages.length) {
+                clearInterval(timer);
+                activeAbuseRuns.delete(group);
+                await safeSendMessage(group, { text: "Admin test finished (5 messages sent)." });
+                return;
+              }
+              const message = abuseMessages[(Math.floor(Math.random() * abuseMessages.length) + sent) % abuseMessages.length];
+              sent++;
+              await safeSendMessage(group, { text: message });
+              if (sent >= abuseMessages.length) {
+                clearInterval(timer);
+                activeAbuseRuns.delete(group);
+                await safeSendMessage(group, { text: "Admin test finished (5 messages sent)." });
+              }
+            }, 15000);
+            activeAbuseRuns.set(group, timer);
+            log(group, `Started a bounded admin message test by ${sender}; maximum 5 messages, 15 seconds apart.`);
+            await safeSendMessage(group, { text: "Admin test started: up to 5 random messages, 15 seconds apart. Use !stopabuse to stop it." }, { quoted: msg });
+          }
+        } else if (cmd === "stopabuse") {
+          const timer = activeAbuseRuns.get(group);
+          if (!timer) {
+            await safeSendMessage(group, { text: "There is no active admin test in this group." }, { quoted: msg });
+          } else {
+            clearInterval(timer);
+            activeAbuseRuns.delete(group);
+            log(group, `Stopped the admin message test by ${sender}.`);
+            await safeSendMessage(group, { text: "Admin test stopped." }, { quoted: msg });
+          }
         } else if (cmd === "first") {
           primaryGroup = group;
           fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ primaryGroup }, null, 2));
