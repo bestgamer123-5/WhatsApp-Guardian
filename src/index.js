@@ -149,20 +149,44 @@ function parseDuration(value) {
 }
 const normalize = jid => jidNormalizedUser(jid ?? "");
 const isGroup = jid => jid?.endsWith("@g.us");
+const unwrapMessage = message => {
+  let current = message ?? {};
+  // WhatsApp may wrap group messages in ephemeral/view-once containers.
+  for (let i = 0; i < 5; i++) {
+    const wrapped = current.ephemeralMessage?.message
+      ?? current.viewOnceMessage?.message
+      ?? current.viewOnceMessageV2?.message
+      ?? current.viewOnceMessageV2Extension?.message
+      ?? current.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    current = wrapped;
+  }
+  return current;
+};
 const textOf = msg => {
-  const m = msg.message ?? {};
+  const m = unwrapMessage(msg.message);
+  const sticker = m.stickerMessage;
+  if (sticker) {
+    const hash = sticker.fileSha256 ? Buffer.from(sticker.fileSha256).toString("hex").slice(0, 24) : "sticker";
+    return `[sticker:${hash}]`;
+  }
+  const mediaType = Object.keys(m).find(k => /^(image|video|audio|document)Message$/.test(k));
+  const media = mediaType ? m[mediaType] : null;
   return m.conversation
     ?? m.extendedTextMessage?.text
-    ?? m.imageMessage?.caption
-    ?? m.videoMessage?.caption
-    ?? m.documentMessage?.caption
+    ?? media?.caption
     ?? "";
 };
-const senderOf = msg => normalize(msg.key.participant ?? msg.key.remoteJid);
-const mentionList = msg => msg.message?.extendedTextMessage?.contextInfo?.mentionedJid ?? [];
-const isAdmin = (metadata, jid) => metadata.participants?.some(p =>
-  normalize(p.id) === normalize(jid) && (p.admin === "admin" || p.admin === "superadmin")
-);
+const senderOf = msg => normalize(msg.key.participant ?? msg.key.participantAlt ?? msg.key.remoteJid);
+const mentionList = msg => unwrapMessage(msg.message).extendedTextMessage?.contextInfo?.mentionedJid ?? [];
+const isAdmin = (metadata, jid) => {
+  const candidates = new Set([normalize(jid)]);
+  for (const p of metadata.participants ?? []) {
+    const ids = [p.id, p.lid, p.phoneNumber].filter(Boolean).map(normalize);
+    if (ids.some(id => candidates.has(id)) && (p.admin === "admin" || p.admin === "superadmin")) return true;
+  }
+  return false;
+};
 
 async function start() {
   console.log("WhatsApp Guardian: loading saved session...");
@@ -346,7 +370,10 @@ async function start() {
     if (type !== "notify" && type !== "append") return;
     for (const msg of messages) {
       const group = msg.key.remoteJid;
-      if (!isGroup(group) || !msg.message) continue;
+      if (!isGroup(group) || !msg.message) {
+        console.log(`[message-skip] remoteJid=${group ?? "(missing)"} participant=${msg.key.participant ?? "(missing)"} hasMessage=${Boolean(msg.message)}`);
+        continue;
+      }
 
       const sender = msg.key.fromMe ? normalize(sock.user?.id) : senderOf(msg);
       const body = textOf(msg).trim();
