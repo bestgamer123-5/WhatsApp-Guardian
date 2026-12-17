@@ -542,15 +542,15 @@ async function start() {
             `Commands: !help, !gone, !add, !dash, !mute, !unmute, !warnings, !antispam, !links, !badword, !remove, !logs`;
           await sock.sendMessage(group, { text: dashboardText.slice(0, 3500) }, { quoted: msg });
         } else if (cmd === "mute") {
-          const duration = parseDuration(args[0]);
+          const duration = parseDuration(args[1]);
           if (!target || !duration) {
-            await sock.sendMessage(group, { text: "Usage: !mute @member 30m (max 7 days)." }, { quoted: msg });
+            await sock.sendMessage(group, { text: "Usage: !mute @member 30m (use s, m, h, or d; max 7 days)." }, { quoted: msg });
           } else if (isAdmin(metadata, target)) {
             await sock.sendMessage(group, { text: "I won't soft-mute another group admin." }, { quoted: msg });
           } else {
             s.mutedUntil[target] = now + duration;
-            log(group, `Soft-muted ${target} for ${args[0]} (messages will be deleted).`);
-            await sock.sendMessage(group, { text: `Soft mute enabled for ${args[0]}.` }, { quoted: msg });
+            log(group, `Soft-muted ${target} for ${args[1]} (messages will be deleted).`);
+            await sock.sendMessage(group, { text: `Soft mute enabled for ${args[1]}.` }, { quoted: msg });
           }
         } else if (cmd === "unmute") {
           if (!target) await sock.sendMessage(group, { text: "Mention a member: !unmute @member" }, { quoted: msg });
