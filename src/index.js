@@ -209,7 +209,7 @@ async function start() {
       console.log(`[message] group=${group} fromMe=${Boolean(msg.key.fromMe)} sender=${sender} body=${JSON.stringify(body)}`);
       const now = Date.now();
       const pendingSelection = pendingGoneSelections.get(sender);
-      if (/^\\d+$/.test(body) && pendingSelection) {
+      if (/^\d+$/.test(body) && pendingSelection) {
         if (pendingSelection.origin !== group || pendingSelection.expires < now) {
           pendingGoneSelections.delete(sender);
           await sock.sendMessage(group, { text: "That selection expired or belongs to another group. Send !gone again." }, { quoted: msg });
@@ -349,7 +349,7 @@ async function start() {
             }
           }
         } else if (cmd === "add") {
-          const digits = (args[0] ?? "").replace(/\\D/g, "");
+          const digits = (args[0] ?? "").replace(/\D/g, "");
           if (digits.length < 8 || digits.length > 15) {
             await sock.sendMessage(group, { text: "Usage: !add COUNTRYCODEPHONENUMBER (digits only)." }, { quoted: msg });
           } else {
