@@ -241,6 +241,16 @@ function canAttemptDelete(group, sender) {
   lastDeleteAttempt.set(key, now);
   return true;
 }
+function clearMemberModerationState(group, member, state = stateFor(group)) {
+  const hadMute = Object.hasOwn(state.mutedUntil ?? {}, member);
+  const hadWarnings = Object.hasOwn(state.warnings ?? {}, member);
+  const hadRecent = Object.hasOwn(state.recent ?? {}, member);
+  delete state.mutedUntil?.[member];
+  delete state.warnings?.[member];
+  delete state.recent?.[member];
+  lastDeleteAttempt.delete(`${group}:${member}`);
+  return { hadMute, hadWarnings, hadRecent, changed: hadMute || hadWarnings || hadRecent };
+}
 
 const pollMessageKey = key => `${key.remoteJid}:${key.id}`;
 // Apply moderation defaults to every group already seen by the bot.
@@ -409,7 +419,7 @@ async function start() {
         return;
       }
       if (cmd === "help") {
-        console.log("Console commands: !groups, !dash, !resetall, !first, !gone, !add, !antispam on|off [group-number], !links on|off [group-number], !badword add|remove WORD [group-number], !mute JID DURATION [group-number], !unmute JID [group-number], !warnings JID [group-number], !logs [group-number], !remove JID [group-number]. Use a group number from !groups for group-specific commands.");
+        console.log("Console commands: !groups, !dash, !resetall, !first, !gone, !add, !antispam on|off [group-number], !links on|off [group-number], !badword add|remove WORD [group-number], !mute JID DURATION [group-number], !unmute JID [group-number], !clear JID [group-number], !warnings JID [group-number], !logs [group-number], !remove JID [group-number]. Use a group number from !groups for group-specific commands.");
       } else if (cmd === "groups") {
         const groups = await fetchGroups();
         printGroups(groups);
@@ -434,7 +444,7 @@ async function start() {
       } else {
         const groups = await fetchGroups();
         const groupIndex = args.length && /^\d+$/.test(args[args.length - 1]) ? Number(args[args.length - 1]) - 1 : (primaryGroup ? groups.findIndex(g => g.jid === primaryGroup) : 0);
-        if (["antispam", "links", "badword", "mute", "unmute", "warnings", "logs", "remove"].includes(cmd)) {
+        if (["antispam", "links", "badword", "mute", "unmute", "clear", "warnings", "logs", "remove"].includes(cmd)) {
           if (groupIndex < 0 || groupIndex >= groups.length) { console.log("No valid target group. Run !groups and specify its number at the end."); return; }
           const group = groups[groupIndex].jid;
           const st = stateFor(group);
@@ -453,6 +463,11 @@ async function start() {
           } else if (cmd === "unmute" && args[0]) {
             delete st.mutedUntil[normalize(args[0].includes("@") ? args[0] : args[0] + "@s.whatsapp.net")];
             saveDb(); console.log(`Soft mute cleared in ${groups[groupIndex].name}`);
+          } else if (cmd === "clear" && args[0]) {
+            const who = normalize(args[0].includes("@") ? args[0] : args[0] + "@s.whatsapp.net");
+            const cleared = clearMemberModerationState(group, who, st);
+            saveDb();
+            console.log(`Cleared mute, warnings, and recent spam history for ${who} in ${groups[groupIndex].name}.`);
           } else if (cmd === "warnings" && args[0]) {
             const who = normalize(args[0].includes("@") ? args[0] : args[0] + "@s.whatsapp.net");
             console.log(`Warnings for ${who}: ${st.warnings[who] ?? 0}`);
@@ -686,7 +701,7 @@ async function start() {
             `Warnings recorded: ${totalWarnings}\n` +
             `Active soft-mutes: ${activeMutes}\n\n` +
             `GROUP STATUS\n${groupLines.join("\n") || "No groups found."}\n\n` +
-            `Commands: !help, !gone, !add, !dash, !mute, !unmute, !warnings, !antispam, !links, !badword, !remove, !logs`;
+            `Commands: !help, !gone, !add, !dash, !mute, !unmute, !clear, !warnings, !antispam, !links, !badword, !remove, !logs`;
           await safeSendMessage(group, { text: dashboardText.slice(0, 3500) }, { quoted: msg });
         } else if (cmd === "mute") {
           const duration = parseDuration(args[1]);
@@ -705,6 +720,24 @@ async function start() {
             delete s.mutedUntil[target];
             log(group, `Soft mute cleared for ${target}.`);
             await safeSendMessage(group, { text: "Soft mute cleared." }, { quoted: msg });
+          }
+        } else if (cmd === "clear") {
+          if (!target) {
+            await safeSendMessage(group, { text: "Mention a member: !clear @member" }, { quoted: msg });
+          } else {
+            const cleared = clearMemberModerationState(group, target, s);
+            saveDb();
+            const details = [];
+            if (cleared.hadMute) details.push("mute");
+            if (cleared.hadWarnings) details.push("warnings");
+            if (cleared.hadRecent) details.push("spam history");
+            log(group, `Cleared moderation records for ${target}: ${details.join(", ") || "no active records"}.`);
+            await safeSendMessage(group, {
+              text: cleared.changed
+                ? `Cleared ${details.join(", ")} for @${target.split("@")[0]}.`
+                : `No active mute, warnings, or spam history found for @${target.split("@")[0]}.`,
+              mentions: [target]
+            }, { quoted: msg });
           }
         } else if (cmd === "warnings") {
           if (!target) await safeSendMessage(group, { text: "Mention a member: !warnings @member" }, { quoted: msg });
