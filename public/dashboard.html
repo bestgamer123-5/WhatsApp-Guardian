@@ -60,6 +60,11 @@ main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;al
   <section class="card">
    <div class="cardhead"><h2>Gemini AI moderation</h2><span id="geminiStatus" class="badge">Checking connection…</span></div>
    <p class="sub">Gemini analyses incoming text with a short temporary group context. Message content is sent to Google for classification; Guardian does not keep a chat archive. API keys stay on the server.</p>
+   <div class="section">
+    <label for="aiKeyInput">Gemini API key</label>
+    <div class="actions"><input id="aiKeyInput" type="password" autocomplete="off" placeholder="Paste your Gemini API key" style="flex:1;min-width:180px"><button type="button" id="toggleAiKey">Show</button><button type="button" class="primary" id="saveAiKey">Save key</button></div>
+    <p class="sub">The key is stored on Guardian’s server and is never displayed again. Saving it requires WEB_USER and WEB_PASSWORD to be configured on SillyDev.</p>
+   </div>
    <div class="row"><span>Model</span><strong id="geminiModel">—</strong></div>
    <div class="settings section">
     <label class="toggle">Enable Gemini analysis<input class="switch" id="aiEnabled" type="checkbox"></label>
@@ -136,6 +141,7 @@ function renderAi(g){
  document.querySelectorAll('[data-ai-dismiss]').forEach(b=>b.onclick=()=>saveAiPhrase('dismiss',b.dataset.aiDismiss));
 }
 async function saveAiPhrase(action,term){try{await api('/api/ai-phrases',{method:'POST',body:JSON.stringify({group:selected,action,term})});notice(action==='approve'?'Phrase added to blocked words.':'Suggestion dismissed.');await refresh();}catch(e){notice(e.message,true);}}
+async function saveGeminiKey(){const key=$('aiKeyInput').value.trim();if(!key){notice('Paste your Gemini API key first.',true);return;}try{await api('/api/gemini-key',{method:'POST',body:JSON.stringify({group:selected,key})});$('aiKeyInput').value='';notice('Gemini API key saved securely.');await refresh();}catch(e){notice(e.message,true);}}
 async function saveAiSettings(){try{await api('/api/ai-settings',{method:'POST',body:JSON.stringify({group:selected,enabled:$('aiEnabled').checked,autoRemove:$('aiAutoRemove').checked,confidence:Number($('aiConfidence').value)/100})});notice('Gemini settings saved.');await refresh();}catch(e){notice(e.message,true);}}
 function showGroup(g){
  $('groupBadge').textContent=g.name;$('groupBadge').className='badge'+(g.enabled?'':' red');
@@ -159,7 +165,7 @@ function renderMembers(g){
  const q=($('memberSearch')?.value||'').trim().toLowerCase();
  const visible=allMembers.filter(m=>(m.name+' '+m.phone+' '+m.jid).toLowerCase().includes(q));
  $('memberCount').textContent=allMembers.length+' members';
- $('members').innerHTML=visible.length?visible.map(m=>'<div class="item memberitem"><div><strong>'+esc(m.name||'WhatsApp name unavailable')+'</strong><small>'+(m.admin?'Group admin · ':'')+m.count+' warning(s) · '+Number(m.caseCount||0)+' moderation case(s) · '+Number(m.aiReviewCount||0)+' AI review(s)'+(m.lastCase?' · Latest: '+esc(m.lastCase):'')+' · (m.mutedUntil>Date.now()?'Muted until '+new Date(m.mutedUntil).toLocaleString():'Not muted')+'</small></div><div class="member-actions">'+(m.admin?'<span class="badge amber">Admin protected</span>':'<button data-warn="'+esc(m.jid)+'">Warn</button><button data-mute="'+esc(m.jid)+'">Mute</button><button class="danger" data-remove="'+esc(m.jid)+'">Remove</button>')+(m.count?'<button data-clear-warn="'+esc(m.jid)+'">Clear warnings</button>':'')+(m.mutedUntil>Date.now()?'<button data-unmute="'+esc(m.jid)+'">Unmute</button>':'')+'</div></div>').join(''):'<div class="empty">No matching members found.</div>';
+ $('members').innerHTML=visible.length?visible.map(m=>'<div class="item memberitem"><div><strong>'+esc(m.name||'WhatsApp name unavailable')+'</strong><small>'+(m.admin?'Group admin · ':'')+m.count+' warning(s) · '+Number(m.caseCount||0)+' moderation case(s) · '+Number(m.aiReviewCount||0)+' AI review(s)'+(m.lastCase?' · Latest: '+esc(m.lastCase):'')+(m.mutedUntil>Date.now()?'Muted until '+new Date(m.mutedUntil).toLocaleString():'Not muted')+'</small></div><div class="member-actions">'+(m.admin?'<span class="badge amber">Admin protected</span>':'<button data-warn="'+esc(m.jid)+'">Warn</button><button data-mute="'+esc(m.jid)+'">Mute</button><button class="danger" data-remove="'+esc(m.jid)+'">Remove</button>')+(m.count?'<button data-clear-warn="'+esc(m.jid)+'">Clear warnings</button>':'')+(m.mutedUntil>Date.now()?'<button data-unmute="'+esc(m.jid)+'">Unmute</button>':'')+'</div></div>').join(''):'<div class="empty">No matching members found.</div>';
  document.querySelectorAll('[data-clear-warn]').forEach(b=>b.onclick=()=>memberAction('clearWarnings',b.dataset.clearWarn));
  document.querySelectorAll('[data-unmute]').forEach(b=>b.onclick=()=>memberAction('unmute',b.dataset.unmute));
  document.querySelectorAll('[data-warn]').forEach(b=>b.onclick=()=>promptModeration('warn',b.dataset.warn));
@@ -201,7 +207,7 @@ $('saveCustomCommand').onclick=()=>{const name=$('customCommandName').value.trim
 $('cancelCustomCommand').onclick=()=>{editingCustomCommand=null;$('customCommandName').value='';$('customCommandResponse').value='';$('saveCustomCommand').textContent='Create command';$('cancelCustomCommand').classList.add('hidden');};
 $('memberSearch').oninput=()=>{if(current())renderMembers(current());};$('caseSearch').oninput=()=>{if(current())renderCases(current());};
 $('addWord').onclick=()=>{const w=$('wordInput').value.trim().toLowerCase();if(w&&!words.includes(w)){words.push(w);$('wordInput').value='';renderWords();dirty();}};
-$('saveSettings').onclick=save;$('saveAiSettings').onclick=saveAiSettings;$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
+$('saveSettings').onclick=save;$('saveAiSettings').onclick=saveAiSettings;$('saveAiKey').onclick=saveGeminiKey;$('toggleAiKey').onclick=()=>{const field=$('aiKeyInput');field.type=field.type==='password'?'text':'password';$('toggleAiKey').textContent=field.type==='password'?'Show':'Hide';};$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
 $('menuBtn').onclick=()=>$('sidebar').classList.toggle('open');
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('groupSearch').focus();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!$('saveBar').hidden)save();}});
 refresh();setInterval(()=>{if($('saveBar').hidden)refresh();else{api('/api/dashboard').then(next=>{data=next;renderOverviewExtras();}).catch(()=>{});}},20000);
