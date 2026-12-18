@@ -717,7 +717,7 @@ async function start() {
             "!warnings @member\n" +
             "!userinfo @member | !stats | !clearwarnings @member\n" +
             "!punishment 1|2|3|5 warn|mute5m — configure escalation\n" +
-            "!lock 30m | !slowmode 10s | !case 123 | !appeal | !settings\n" +
+            "!lock 30m | !unlock | !slowmode 10s | !case 123 | !appeal | !settings\n" +
             "!trust add|remove @member | !schedule on HH:MM HH:MM\n" +
             "!backup | !restore (reply to backup) | !adminperm @member command\n" +
             "!notify @admin | !report daily|weekly|off\n" +
@@ -786,6 +786,8 @@ async function start() {
           const duration=args[0]?parseDuration(args[0]):3600000;
           if(!duration) await safeSendMessage(group,{text:"Usage: !lock 30m (maximum 7 days)."},{quoted:msg});
           else {s.lockUntil=now+duration;saveDb();log(group,`Soft-lock enabled for ${args[0]||"1h"}.`);await safeSendMessage(group,{text:"Soft-lock enabled. Non-admin messages will be removed until it expires."},{quoted:msg});}
+        } else if (cmd === "unlock") {
+          s.lockUntil=0;saveDb();log(group,"Group soft-lock disabled.");await safeSendMessage(group,{text:"Guardian soft-lock disabled."},{quoted:msg});
         } else if (cmd === "slowmode") {
           const duration=parseDuration(args[0]);
           if(!duration||duration>3600000) await safeSendMessage(group,{text:"Usage: !slowmode 10s (maximum 1 hour)."},{quoted:msg});
@@ -814,7 +816,8 @@ async function start() {
           else {s.adminPermissions??={};if(args[0]==="remove")delete s.adminPermissions[target];else if(args[0])s.adminPermissions[target]=[args[0].replace(/^!/,"").toLowerCase()];else {await safeSendMessage(group,{text:"Specify a command."},{quoted:msg});continue;}saveDb();await safeSendMessage(group,{text:"Moderator permission updated."},{quoted:msg});}
         } else if (cmd === "notify") {
           if(!target) await safeSendMessage(group,{text:"Usage: !notify @admin"},{quoted:msg});
-          else {s.notifyAdmins??=[];s.notifyAdmins=[...new Set([...s.notifyAdmins,target])];saveDb();await safeSendMessage(group,{text:"Private moderation alerts enabled for this member."},{quoted:msg});}
+          else if(!isAdmin(metadata,target)) await safeSendMessage(group,{text:"Only a current group admin can receive private admin alerts."},{quoted:msg});
+          else {s.notifyAdmins??=[];s.notifyAdmins=[...new Set([...s.notifyAdmins,target])];saveDb();await safeSendMessage(group,{text:"Private moderation alerts enabled for this admin."},{quoted:msg});}
         } else if (cmd === "report" && ["daily","weekly","off"].includes(args[0])) {
           s.reportFrequency=args[0];s.lastReportAt=Date.now();saveDb();await safeSendMessage(group,{text:`Automatic reports set to ${args[0]}.`},{quoted:msg});
         } else if (cmd === "first") {
