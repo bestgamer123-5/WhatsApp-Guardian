@@ -119,9 +119,17 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         for (const member of Object.keys(state.warnings ?? {})) expireWarnings(state, member);
         const warnings = state.warnings ?? {};
         const mutedUntil = state.mutedUntil ?? {};
+        const participants = Array.isArray(remoteGroups[jid]?.participants) ? remoteGroups[jid].participants : [];
         return {
           jid,
           name: remoteGroups[jid]?.subject || jid,
+          memberCount: participants.length,
+          members: participants.map(p => ({
+            jid: normalize(p.id || p.phoneNumber || p.lid || ""),
+            phone: String(p.phoneNumber || p.id || "").split("@")[0],
+            name: String(p.name || p.notify || p.verifiedName || "").trim(),
+            admin: p.admin === "admin" || p.admin === "superadmin"
+          })).filter(p => p.jid),
           enabled: state.enabled !== false,
           antispam: Boolean(state.antispam),
           linkFilter: Boolean(state.linkFilter),
@@ -132,6 +140,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           activeMutes: Object.values(mutedUntil).filter(until => Number(until) > Date.now()).length,
           logs: Array.isArray(state.logs) ? state.logs.slice(-30) : [],
           cases: Array.isArray(state.cases) ? state.cases.slice(-30) : [],
+          caseCount: Math.max(Number(state.totalCases || 0), Array.isArray(state.cases) ? state.cases.length : 0),
           trusted: Array.isArray(state.trusted) ? state.trusted : [],
           slowmodeMs: Number(state.slowmodeMs || 0),
           lockUntil: Number(state.lockUntil || 0),
@@ -142,7 +151,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
       }).sort((a, b) => a.name.localeCompare(b.name));
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       const totals = {
-        messagesModerated: groups.reduce((n,g)=>n+g.cases.length,0),
+        messagesModerated: groups.reduce((n,g)=>n+g.caseCount,0),
         activeWarnings: groups.reduce((n,g)=>n+g.warningCount,0),
         activeMutes: groups.reduce((n,g)=>n+g.activeMutes,0)
       };
@@ -198,7 +207,38 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         } else {
           if (typeof body.member !== "string" || !body.member.includes("@")) throw new Error("Invalid member.");
           const member = normalize(body.member);
-          if (body.action === "clearWarnings") {
+          if (body.action === "warn") {
+            const reason = String(body.reason || "").trim().slice(0, 240);
+            if (!reason) throw new Error("A reason is required for a warning.");
+            state.warningEvents ??= {};
+            state.warningEvents[member] ??= [];
+            state.warningEvents[member].push({ at: Date.now(), reason });
+            state.warnings[member] = expireWarnings(state, member);
+            const entry = addCase(group, member, reason, "warn");
+            log(group, `Dashboard warning issued to ${member} (case #${entry.id}).`);
+          } else if (body.action === "mute") {
+            const duration = Number(body.durationMinutes);
+            if (!Number.isInteger(duration) || duration < 1 || duration > 10080) throw new Error("Mute duration must be 1–10080 minutes.");
+            const reason = String(body.reason || "").trim().slice(0, 240);
+            if (!reason) throw new Error("A reason is required for a mute.");
+            if (!dashboardSocket || !whatsappConnected) throw new Error("WhatsApp is not connected.");
+            const metadata = await dashboardSocket.groupMetadata(group);
+            if (!isAdmin(metadata, normalize(dashboardSocket.user?.id))) throw new Error("Guardian must be a group admin to moderate members.");
+            if (isAdmin(metadata, member)) throw new Error("Guardian will not mute a group admin.");
+            state.mutedUntil[member] = Date.now() + duration * 60000;
+            const entry = addCase(group, member, reason, `mute ${duration}m`);
+            log(group, `Dashboard soft-muted ${member} (case #${entry.id}).`);
+          } else if (body.action === "remove") {
+            const reason = String(body.reason || "").trim().slice(0, 240);
+            if (!reason) throw new Error("A reason is required for removal.");
+            if (!dashboardSocket || !whatsappConnected) throw new Error("WhatsApp is not connected.");
+            const metadata = await dashboardSocket.groupMetadata(group);
+            if (!isAdmin(metadata, normalize(dashboardSocket.user?.id))) throw new Error("Guardian must be a group admin to remove members.");
+            if (isAdmin(metadata, member)) throw new Error("Guardian will not remove a group admin.");
+            await dashboardSocket.groupParticipantsUpdate(group, [member], "remove");
+            addCase(group, member, reason, "remove");
+            log(group, `Dashboard removal requested for ${member}.`);
+          } else if (body.action === "clearWarnings") {
             delete state.warnings[member];
             log(group, `Warnings cleared for ${member} from the web dashboard.`);
           } else if (body.action === "unmute") {
@@ -308,6 +348,7 @@ function expireWarnings(state,member,now=Date.now()){
 function addCase(group,member,reason,action){
   const st=stateFor(group);st.cases??=[];
   const item={id:(st.cases.at(-1)?.id??0)+1,at:new Date().toISOString(),member,reason,action};
+  st.totalCases = Math.max(Number(st.totalCases || 0), st.cases.length) + 1;
   st.cases.push(item);st.cases=st.cases.slice(-200);log(group,`Case #${item.id}: ${member} — ${reason} (${action}).`);return item;
 }
 function isTrusted(st,member){return (st.trusted??[]).includes(member);}
