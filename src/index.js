@@ -116,6 +116,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
       const groupIds = new Set([...Object.keys(db), ...Object.keys(remoteGroups)].filter(jid => jid.endsWith("@g.us")));
       const groups = [...groupIds].map(jid => {
         const state = stateFor(jid);
+        for (const member of Object.keys(state.warnings ?? {})) expireWarnings(state, member);
         const warnings = state.warnings ?? {};
         const mutedUntil = state.mutedUntil ?? {};
         return {
@@ -298,6 +299,7 @@ function stateFor(groupJid) {
 function expireWarnings(state,member,now=Date.now()){
   const cutoff=now-Math.max(1,Number(state.warningExpiryDays||30))*86400000;
   state.warningEvents??={};
+  if(!state.warningEvents[member] && Number(state.warnings?.[member]||0)>0) state.warningEvents[member]=Array.from({length:Math.min(100,Number(state.warnings[member]))},()=>({at:now,reason:"legacy warning"}));
   const events=(state.warningEvents[member]??[]).filter(x=>Number(x.at)>=cutoff);
   state.warningEvents[member]=events; state.warnings[member]=events.length;
   if(!events.length){delete state.warningEvents[member];delete state.warnings[member];}
@@ -714,6 +716,7 @@ async function start() {
             "!unmute @member\n" +
             "!warnings @member\n" +
             "!userinfo @member | !stats | !clearwarnings @member\n" +
+            "!punishment 1|2|3|5 warn|mute5m — configure escalation\n" +
             "!lock 30m | !slowmode 10s | !case 123 | !appeal | !settings\n" +
             "!trust add|remove @member | !schedule on HH:MM HH:MM\n" +
             "!backup | !restore (reply to backup) | !adminperm @member command\n" +
@@ -771,6 +774,11 @@ async function start() {
         } else if (cmd === "stats") {
           const warnings=Object.values(s.warnings??{}).reduce((n,v)=>n+Number(v||0),0);const mutes=Object.values(s.mutedUntil??{}).filter(v=>v>now).length;
           await safeSendMessage(group,{text:`Group stats\nCases: ${(s.cases??[]).length}\nWarnings: ${warnings}\nActive soft-mutes: ${mutes}\nTrusted members: ${(s.trusted??[]).length}`},{quoted:msg});
+        } else if (cmd === "punishment" && [1,2,3,5].includes(Number(args[0])) && /^(warn|mute\\d+m)$/i.test(args[1]||"")) {
+          const action=args[1].toLowerCase();
+          const minutes=Number(action.match(/mute(\\d+)m/)?.[1]||0);
+          if(minutes>10080) await safeSendMessage(group,{text:"Maximum configured soft-mute is 7 days."},{quoted:msg});
+          else {s.customPunishments??={};s.customPunishments[Number(args[0])]=action;saveDb();await safeSendMessage(group,{text:`Penalty after ${args[0]} warning(s) set to ${action}.`},{quoted:msg});}
         } else if (cmd === "clearwarnings") {
           if(!target) await safeSendMessage(group,{text:"Usage: !clearwarnings @member"},{quoted:msg});
           else {delete s.warnings[target];delete s.warningEvents[target];saveDb();log(group,`Warnings cleared for ${target}.`);await safeSendMessage(group,{text:"Warnings cleared."},{quoted:msg});}
@@ -958,6 +966,8 @@ async function start() {
         else if(mentions>=8)reason="excessive mentions";
       }
 
+      if (s.schedule?.enabled && !inSchedule(s)) { saveDb(); continue; }
+
       if (reason) {
         try {
           if (canAttemptDelete(group, sender)) {
@@ -968,6 +978,7 @@ async function start() {
           const threshold=[5,3,2,1].find(n=>warningCount>=n);if(threshold)penalty=s.customPunishments?.[threshold]??"warn";
           if(penalty.startsWith("mute")){const mins=Number(penalty.match(/(\\d+)/)?.[1]||5);s.mutedUntil[sender]=now+mins*60000;}
           const caseEntry=addCase(group,sender,reason,penalty);
+          for(const admin of s.notifyAdmins??[]) await safeSendMessage(admin,{text:`Guardian alert for ${group}: ${sender} — ${reason}; warning ${warningCount}; case #${caseEntry.id}; action ${penalty}.`});
           await safeSendMessage(group,{text:`⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${warningCount}. Case #${caseEntry.id}. ${penalty==="warn"?"":"Penalty: "+penalty+"."}`,mentions:[sender]});
 
           // Ask the group to choose a proportionate moderation action for repeated flooding.
