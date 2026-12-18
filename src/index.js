@@ -214,13 +214,10 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
   server.listen(port, "0.0.0.0", () => console.log(`Private QR website listening on port ${port}.`));
 }
 const defaultGroup = () => ({
-  antispam: true,
-  linkFilter: true,
-  badWords: [],
-  warnings: {},
-  mutedUntil: {},
-  recent: {},
-  logs: []
+  antispam:true, linkFilter:true, badWords:[], warnings:{}, warningEvents:{}, mutedUntil:{}, recent:{}, logs:[], cases:[], trusted:[],
+  lockUntil:0, slowmodeMs:0, customPunishments:{1:"warn",2:"mute5m",3:"mute15m",5:"mute1h"}, warningExpiryDays:30,
+  raid:{enabled:true,joinWindowMs:60000,joinThreshold:8}, schedule:{enabled:false,start:"22:00",end:"07:00",timezone:"UTC"},
+  adminPermissions:{}, notifyAdmins:[], reportFrequency:"off", lastReportAt:0
 });
 
 function loadDb() {
@@ -271,8 +268,24 @@ function saveDb() {
 }
 function stateFor(groupJid) {
   db[groupJid] ??= defaultGroup();
+  const defaults=defaultGroup();
+  for(const [key,value] of Object.entries(defaults)) if(db[groupJid][key]===undefined) db[groupJid][key]=structuredClone(value);
   return db[groupJid];
 }
+function expireWarnings(state,member,now=Date.now()){
+  const cutoff=now-Math.max(1,Number(state.warningExpiryDays||30))*86400000;
+  state.warningEvents??={};
+  const events=(state.warningEvents[member]??[]).filter(x=>Number(x.at)>=cutoff);
+  state.warningEvents[member]=events; state.warnings[member]=events.length;
+  if(!events.length){delete state.warningEvents[member];delete state.warnings[member];}
+  return events.length;
+}
+function addCase(group,member,reason,action){
+  const st=stateFor(group);st.cases??=[];
+  const item={id:(st.cases.at(-1)?.id??0)+1,at:new Date().toISOString(),member,reason,action};
+  st.cases.push(item);st.cases=st.cases.slice(-200);log(group,`Case #${item.id}: ${member} — ${reason} (${action}).`);return item;
+}
+function isTrusted(st,member){return (st.trusted??[]).includes(member);}
 function log(group, line) {
   const s = stateFor(group);
   s.logs.push({ at: new Date().toISOString(), line });
@@ -512,6 +525,15 @@ async function start() {
       }
     }
   });
+  setInterval(async()=>{
+    const now=Date.now();
+    for(const [group,st] of Object.entries(db)){
+      const interval=st.reportFrequency==="daily"?86400000:st.reportFrequency==="weekly"?604800000:0;
+      if(!interval||now-Number(st.lastReportAt||0)<interval||!(st.notifyAdmins??[]).length)continue;
+      const report=`Guardian ${st.reportFrequency} report\nCases: ${(st.cases??[]).length}\nWarnings: ${Object.values(st.warnings??{}).reduce((n,v)=>n+Number(v||0),0)}\nActive mutes: ${Object.values(st.mutedUntil??{}).filter(v=>v>now).length}\nRecent:\n${(st.logs??[]).slice(-8).map(x=>x.line).join("\n")}`;
+      for(const admin of st.notifyAdmins)await safeSendMessage(admin,{text:report.slice(0,3500)});st.lastReportAt=now;saveDb();
+    }
+  },60000);
   sock.ev.on("connection.update", update => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
@@ -533,6 +555,18 @@ async function start() {
     }
   });
 
+  const joinWindows=new Map();
+  sock.ev.on("group-participants.update",async update=>{
+    const group=update.id;if(!isGroup(group))return;const st=stateFor(group);
+    for(const raw of update.participants??[]){const member=normalize(raw);
+      if(update.action==="add"||update.action==="invite"){
+        log(group,`Member joined: ${member}`);
+        if(st.raid?.enabled){const now=Date.now();const recent=(joinWindows.get(group)??[]).filter(t=>now-t<(st.raid.joinWindowMs||60000));recent.push(now);joinWindows.set(group,recent);
+          if(recent.length>=(st.raid.joinThreshold||8)){log(group,`Anti-raid alert: ${recent.length} joins in detection window; no automatic punishment applied.`);for(const admin of st.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian anti-raid alert: ${recent.length} members joined group ${group} within one minute. Please review.`});}
+        }
+      }else if(update.action==="remove"||update.action==="leave")log(group,`Member left: ${member}`);
+    }
+  });
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     console.log(`[message-event] type=${type} count=${messages?.length ?? 0}`);
     // Baileys may emit messages sent by this linked account as "append".
@@ -585,6 +619,7 @@ async function start() {
       }
       const s = stateFor(group);
       if (s.enabled === false) continue;
+      expireWarnings(s,sender,now);
 
       // A soft mute deletes messages from the selected member until expiry.
       const mutedUntil = s.mutedUntil[sender] ?? 0;
@@ -602,13 +637,15 @@ async function start() {
       try { metadata = await sock.groupMetadata(group); }
       catch { continue; }
       const senderIsAdmin = msg.key.fromMe || isAdmin(metadata, sender);
+      const senderIsTrusted = isTrusted(s,sender);
+      const delegated = s.adminPermissions?.[sender] ?? [];
       const prefix = "!";
       const [command, ...args] = body.startsWith(prefix) ? body.slice(1).split(/\s+/) : [];
       const cmd = (command ?? "").toLowerCase();
 
       if (cmd) {
-        if (!senderIsAdmin) {
-          await safeSendMessage(group, { text: "Only group admins can use moderation commands." }, { quoted: msg });
+        if (!senderIsAdmin && !delegated.includes(cmd) && !delegated.includes("*")) {
+          await safeSendMessage(group, { text: "Only group admins or permitted moderators can use this command." }, { quoted: msg });
           continue;
         }
         const targets = mentionList(msg).map(normalize);
@@ -653,6 +690,11 @@ async function start() {
             "!mute @member 30m — soft-mute (delete their messages)\n" +
             "!unmute @member\n" +
             "!warnings @member\n" +
+            "!userinfo @member | !stats | !clearwarnings @member\n" +
+            "!lock 30m | !slowmode 10s | !case 123 | !appeal | !settings\n" +
+            "!trust add|remove @member | !schedule on HH:MM HH:MM\n" +
+            "!backup | !restore (reply to backup) | !adminperm @member command\n" +
+            "!notify @admin | !report daily|weekly|off\n" +
             "!antispam on|off\n" +
             "!links on|off\n" +
             "!badword add|remove WORD\n" +
@@ -700,6 +742,50 @@ async function start() {
             log(group, `Stopped the admin message test by ${sender}.`);
             await safeSendMessage(group, { text: "Admin test stopped." }, { quoted: msg });
           }
+        } else if (cmd === "userinfo") {
+          if(!target) await safeSendMessage(group,{text:"Usage: !userinfo @member"},{quoted:msg});
+          else {const count=expireWarnings(s,target);const mute=s.mutedUntil[target]>now?new Date(s.mutedUntil[target]).toLocaleString():"none";const cases=(s.cases??[]).filter(c=>c.member===target).slice(-5);await safeSendMessage(group,{text:`Member: @${target.split("@")[0]}\nWarnings: ${count}\nSoft mute: ${mute}\nTrusted: ${isTrusted(s,target)?"yes":"no"}\nRecent cases: ${cases.map(c=>"#"+c.id+" "+c.reason).join("; ")||"none"}`,mentions:[target]},{quoted:msg});}
+        } else if (cmd === "stats") {
+          const warnings=Object.values(s.warnings??{}).reduce((n,v)=>n+Number(v||0),0);const mutes=Object.values(s.mutedUntil??{}).filter(v=>v>now).length;
+          await safeSendMessage(group,{text:`Group stats\nCases: ${(s.cases??[]).length}\nWarnings: ${warnings}\nActive soft-mutes: ${mutes}\nTrusted members: ${(s.trusted??[]).length}`},{quoted:msg});
+        } else if (cmd === "clearwarnings") {
+          if(!target) await safeSendMessage(group,{text:"Usage: !clearwarnings @member"},{quoted:msg});
+          else {delete s.warnings[target];delete s.warningEvents[target];saveDb();log(group,`Warnings cleared for ${target}.`);await safeSendMessage(group,{text:"Warnings cleared."},{quoted:msg});}
+        } else if (cmd === "lock") {
+          const duration=args[0]?parseDuration(args[0]):3600000;
+          if(!duration) await safeSendMessage(group,{text:"Usage: !lock 30m (maximum 7 days)."},{quoted:msg});
+          else {s.lockUntil=now+duration;saveDb();log(group,`Soft-lock enabled for ${args[0]||"1h"}.`);await safeSendMessage(group,{text:"Soft-lock enabled. Non-admin messages will be removed until it expires."},{quoted:msg});}
+        } else if (cmd === "slowmode") {
+          const duration=parseDuration(args[0]);
+          if(!duration||duration>3600000) await safeSendMessage(group,{text:"Usage: !slowmode 10s (maximum 1 hour)."},{quoted:msg});
+          else {s.slowmodeMs=duration;s.slowmodeLast??={};saveDb();await safeSendMessage(group,{text:`Soft slowmode set to ${args[0]}.`},{quoted:msg});}
+        } else if (cmd === "case") {
+          const item=(s.cases??[]).find(c=>c.id===Number(args[0]));
+          await safeSendMessage(group,{text:item?`Case #${item.id}\nMember: ${item.member}\nDate: ${item.at}\nReason: ${item.reason}\nAction: ${item.action}`:"Case not found."},{quoted:msg});
+        } else if (cmd === "appeal") {
+          await safeSendMessage(group,{text:"To appeal, contact a group admin privately and include the case number. Ask an admin to check !case."},{quoted:msg});
+        } else if (cmd === "settings") {
+          await safeSendMessage(group,{text:`Guardian: ${s.enabled===false?"OFF":"ON"}\nAnti-spam: ${s.antispam?"ON":"OFF"}\nLinks: ${s.linkFilter?"ON":"OFF"}\nSlowmode: ${s.slowmodeMs?s.slowmodeMs/1000+"s":"OFF"}\nLock: ${s.lockUntil>now?"ACTIVE":"OFF"}\nWarning expiry: ${s.warningExpiryDays} days\nTrusted members: ${(s.trusted??[]).length}\nAnti-raid: ${s.raid?.enabled?"ON":"OFF"}`},{quoted:msg});
+        } else if (cmd === "trust" && ["add","remove"].includes(args[0])) {
+          if(!target) await safeSendMessage(group,{text:"Usage: !trust add|remove @member"},{quoted:msg});
+          else {s.trusted??=[];s.trusted=args[0]==="add"?[...new Set([...s.trusted,target])]:s.trusted.filter(x=>x!==target);saveDb();await safeSendMessage(group,{text:args[0]==="add"?"Member trusted.":"Member removed from trusted list."},{quoted:msg});}
+        } else if (cmd === "schedule" && args[0]==="on" && /^\d{2}:\d{2}$/.test(args[1]||"") && /^\d{2}:\d{2}$/.test(args[2]||"")) {
+          s.schedule={enabled:true,start:args[1],end:args[2],timezone:"UTC",mode:"on"};saveDb();await safeSendMessage(group,{text:`Scheduled protection set daily from ${args[1]} to ${args[2]} UTC.`},{quoted:msg});
+        } else if (cmd === "schedule" && args[0]==="off") {
+          s.schedule.enabled=false;saveDb();await safeSendMessage(group,{text:"Scheduled protection disabled."},{quoted:msg});
+        } else if (cmd === "backup") {
+          const encoded=Buffer.from(JSON.stringify({group,settings:s})).toString("base64");await safeSendMessage(group,{text:`Save this backup text:\nGUARDIAN_BACKUP:${encoded}`},{quoted:msg});
+        } else if (cmd === "restore") {
+          const q=msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;const quoted=q?.conversation||q?.extendedTextMessage?.text||"";const encoded=quoted.match(/GUARDIAN_BACKUP:([A-Za-z0-9+/=]+)/)?.[1];
+          try{if(!encoded)throw new Error("Reply to a GUARDIAN_BACKUP message.");const payload=JSON.parse(Buffer.from(encoded,"base64").toString("utf8"));if(payload.group!==group||!payload.settings||typeof payload.settings!=="object")throw new Error("Invalid backup or backup belongs to another group.");db[group]={...defaultGroup(),...payload.settings};saveDb();await safeSendMessage(group,{text:"Group settings restored."},{quoted:msg});}catch(e){await safeSendMessage(group,{text:e.message},{quoted:msg});}
+        } else if (cmd === "adminperm") {
+          if(!target) await safeSendMessage(group,{text:"Usage: !adminperm @member command (or *)."},{quoted:msg});
+          else {s.adminPermissions??={};if(args[0]==="remove")delete s.adminPermissions[target];else if(args[0])s.adminPermissions[target]=[args[0].replace(/^!/,"").toLowerCase()];else {await safeSendMessage(group,{text:"Specify a command."},{quoted:msg});continue;}saveDb();await safeSendMessage(group,{text:"Moderator permission updated."},{quoted:msg});}
+        } else if (cmd === "notify") {
+          if(!target) await safeSendMessage(group,{text:"Usage: !notify @admin"},{quoted:msg});
+          else {s.notifyAdmins??=[];s.notifyAdmins=[...new Set([...s.notifyAdmins,target])];saveDb();await safeSendMessage(group,{text:"Private moderation alerts enabled for this member."},{quoted:msg});}
+        } else if (cmd === "report" && ["daily","weekly","off"].includes(args[0])) {
+          s.reportFrequency=args[0];s.lastReportAt=Date.now();saveDb();await safeSendMessage(group,{text:`Automatic reports set to ${args[0]}.`},{quoted:msg});
         } else if (cmd === "first") {
           primaryGroup = group;
           fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ primaryGroup }, null, 2));
@@ -832,22 +918,21 @@ async function start() {
         continue;
       }
 
-      if (msg.key.fromMe || senderIsAdmin) continue;
-      const lower = body.toLowerCase();
-      let reason = null;
-
-      if (s.linkFilter && /(https?:\/\/|www\.|chat\.whatsapp\.com\/)/i.test(body)) {
-        reason = "link filter";
-      } else if (s.badWords.some(word => word && lower.includes(word))) {
-        reason = "blocked word";
-      }
-
-      if (!reason && s.antispam) {
-        const entries = (s.recent[sender] ?? []).filter(x => now - x.at < 10000);
-        entries.push({ at: now, body: lower });
-        s.recent[sender] = entries.slice(-12);
-        if (entries.length >= 6) reason = "message flood";
-        else if (body.length > 0 && entries.filter(x => x.body === lower).length >= 3) reason = "repeated message";
+      if (msg.key.fromMe || senderIsAdmin || senderIsTrusted) continue;
+      const lastAt=s.slowmodeLast?.[sender]??0;
+      let reason=null;
+      if(s.lockUntil>now) reason="group soft-lock";
+      else if(s.slowmodeMs>0 && now-lastAt<s.slowmodeMs) reason="slowmode";
+      else if(s.slowmodeMs>0){s.slowmodeLast??={};s.slowmodeLast[sender]=now;}
+      const lower=body.toLowerCase();
+      if(!reason && s.linkFilter && /(https?:\\/\\/|www\\.|chat\\.whatsapp\\.com\\/)/i.test(body)) reason="link filter";
+      else if(!reason && s.badWords.some(word=>word&&lower.includes(word))) reason="blocked word";
+      if(!reason && s.antispam){
+        const entries=(s.recent[sender]??[]).filter(x=>now-x.at<10000);entries.push({at:now,body:lower});s.recent[sender]=entries.slice(-12);
+        const mentions=mentionList(msg).length;
+        if(entries.length>=6)reason="message flood";
+        else if(body.length>0&&entries.filter(x=>x.body===lower).length>=3)reason="repeated message";
+        else if(mentions>=8)reason="excessive mentions";
       }
 
       if (reason) {
@@ -855,9 +940,12 @@ async function start() {
           if (canAttemptDelete(group, sender)) {
             await safeSendMessage(group, { delete: msg.key });
           }
-          s.warnings[sender] = (s.warnings[sender] ?? 0) + 1;
-          log(group, `Deleted message from ${sender}: ${reason}; warning ${s.warnings[sender]}.`);
-          await safeSendMessage(group, { text: `⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${s.warnings[sender]}.`, mentions: [sender] });
+          s.warningEvents??={};s.warningEvents[sender]??=[];s.warningEvents[sender].push({at:now,reason});
+          const warningCount=expireWarnings(s,sender,now);let penalty="warn";
+          const threshold=[5,3,2,1].find(n=>warningCount>=n);if(threshold)penalty=s.customPunishments?.[threshold]??"warn";
+          if(penalty.startsWith("mute")){const mins=Number(penalty.match(/(\\d+)/)?.[1]||5);s.mutedUntil[sender]=now+mins*60000;}
+          const caseEntry=addCase(group,sender,reason,penalty);
+          await safeSendMessage(group,{text:`⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${warningCount}. Case #${caseEntry.id}. ${penalty==="warn"?"":"Penalty: "+penalty+"."}`,mentions:[sender]});
 
           // Ask the group to choose a proportionate moderation action for repeated flooding.
           if (reason === "message flood" || reason === "repeated message") {
