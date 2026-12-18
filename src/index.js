@@ -240,6 +240,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
             log(group, `Dashboard removal requested for ${member}.`);
           } else if (body.action === "clearWarnings") {
             delete state.warnings[member];
+            if (state.warningEvents) delete state.warningEvents[member];
             log(group, `Warnings cleared for ${member} from the web dashboard.`);
           } else if (body.action === "unmute") {
             delete state.mutedUntil[member];
