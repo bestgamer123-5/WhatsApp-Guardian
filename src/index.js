@@ -28,6 +28,12 @@ try {
 let currentQr = null;
 let whatsappConnected = false;
 let dashboardSocket = null;
+const dashboardMemberNames = new Map();
+function rememberDashboardName(jid, name) {
+  const key = normalize(jid);
+  const label = String(name || "").trim();
+  if (key && label && !/^\+?\d+$/.test(label)) dashboardMemberNames.set(key, label);
+}
 
 function safeEqual(a, b) {
   const aa = Buffer.from(a);
@@ -127,7 +133,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           members: participants.map(p => ({
             jid: normalize(p.id || p.phoneNumber || p.lid || ""),
             phone: String(p.phoneNumber || p.id || "").split("@")[0],
-            name: String(p.name || p.notify || p.verifiedName || "").trim(),
+            name: String(p.notify || p.name || p.verifiedName || dashboardMemberNames.get(normalize(p.id || p.phoneNumber || p.lid || "")) || "").trim(),
             admin: p.admin === "admin" || p.admin === "superadmin"
           })).filter(p => p.jid),
           enabled: state.enabled !== false,
@@ -438,6 +444,18 @@ async function start() {
     getMessage: async key => pollMessages.get(pollMessageKey(key))
   });
   dashboardSocket = sock;
+  sock.ev.on("contacts.upsert", contacts => {
+    for (const contact of contacts ?? []) {
+      const label = contact.notify || contact.name || contact.verifiedName || contact.pushName;
+      rememberDashboardName(contact.id || contact.jid || contact.lid, label);
+    }
+  });
+  sock.ev.on("contacts.update", contacts => {
+    for (const contact of contacts ?? []) {
+      const label = contact.notify || contact.name || contact.verifiedName || contact.pushName;
+      rememberDashboardName(contact.id || contact.jid || contact.lid, label);
+    }
+  });
   const rateLimitNotices = new Map();
   // Serialize outbound traffic. Bursts from moderation, polls and admin alerts
   // can otherwise trigger WhatsApp's rate-overlimit response.
@@ -686,6 +704,7 @@ async function start() {
       }
 
       const sender = msg.key.fromMe ? normalize(sock.user?.id) : senderOf(msg);
+      if (!msg.key.fromMe && msg.pushName) rememberDashboardName(sender, msg.pushName);
       const body = textOf(msg).trim();
       const messageContent = unwrapMessage(msg.message);
       const detectedType = Object.keys(messageContent).find(key => /pollCreation|pollUpdate|reactionMessage|contactMessage|locationMessage|liveLocationMessage|buttonsResponseMessage|listResponseMessage|templateButtonReplyMessage|^(image|video|audio|document|sticker)Message$/.test(key));
