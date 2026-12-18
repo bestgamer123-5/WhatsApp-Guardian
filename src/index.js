@@ -987,7 +987,7 @@ async function start() {
       else if(s.slowmodeMs>0 && now-lastAt<s.slowmodeMs) reason="slowmode";
       else if(s.slowmodeMs>0){s.slowmodeLast??={};s.slowmodeLast[sender]=now;}
       const lower=body.toLowerCase();
-      if(!reason && s.linkFilter && /(https?:\\/\\/|www\\.|chat\\.whatsapp\\.com\\/)/i.test(body)) reason="link filter";
+      if (!reason && s.linkFilter && /https?:\/\/|www\.|chat\.whatsapp\.com\//i.test(body)) reason = "link filter";
       else if(!reason && s.badWords.some(word=>word&&lower.includes(word))) reason="blocked word";
       if(!reason && s.antispam){
         const entries=(s.recent[sender]??[]).filter(x=>now-x.at<10000);entries.push({at:now,body:lower});s.recent[sender]=entries.slice(-12);
