@@ -311,6 +311,14 @@ function addCase(group,member,reason,action){
   st.cases.push(item);st.cases=st.cases.slice(-200);log(group,`Case #${item.id}: ${member} — ${reason} (${action}).`);return item;
 }
 function isTrusted(st,member){return (st.trusted??[]).includes(member);}
+function inSchedule(st,date=new Date()){
+  if(!st.schedule?.enabled)return false;
+  const parse=value=>{const [h,m]=String(value||"").split(":").map(Number);return Number.isInteger(h)&&Number.isInteger(m)&&h>=0&&h<24&&m>=0&&m<60?h*60+m:null;};
+  const start=parse(st.schedule.start),end=parse(st.schedule.end);
+  if(start===null||end===null)return false;
+  const current=date.getUTCHours()*60+date.getUTCMinutes();
+  return start<=end?current>=start&&current<end:current>=start||current<end;
+}
 function log(group, line) {
   const s = stateFor(group);
   s.logs.push({ at: new Date().toISOString(), line });
@@ -774,10 +782,10 @@ async function start() {
         } else if (cmd === "stats") {
           const warnings=Object.values(s.warnings??{}).reduce((n,v)=>n+Number(v||0),0);const mutes=Object.values(s.mutedUntil??{}).filter(v=>v>now).length;
           await safeSendMessage(group,{text:`Group stats\nCases: ${(s.cases??[]).length}\nWarnings: ${warnings}\nActive soft-mutes: ${mutes}\nTrusted members: ${(s.trusted??[]).length}`},{quoted:msg});
-        } else if (cmd === "punishment" && [1,2,3,5].includes(Number(args[0])) && /^(warn|mute\d+m)$/i.test(args[1]||"")) {
+        } else if (cmd === "punishment" && [1,2,3,5].includes(Number(args[0])) && /^(warn|mute\d+[smhd])$/i.test(args[1]||"")) {
           const action=args[1].toLowerCase();
-          const minutes=Number(action.match(/mute(\d+)m/)?.[1]||0);
-          if(minutes>10080) await safeSendMessage(group,{text:"Maximum configured soft-mute is 7 days."},{quoted:msg});
+          const duration=action.startsWith("mute")?parseDuration(action.slice(4)):0;
+          if(action.startsWith("mute")&&(!duration||duration>7*86400000)) await safeSendMessage(group,{text:"Use mute durations from 1s up to 7d."},{quoted:msg});
           else {s.customPunishments??={};s.customPunishments[Number(args[0])]=action;saveDb();await safeSendMessage(group,{text:`Penalty after ${args[0]} warning(s) set to ${action}.`},{quoted:msg});}
         } else if (cmd === "clearwarnings") {
           if(!target) await safeSendMessage(group,{text:"Usage: !clearwarnings @member"},{quoted:msg});
@@ -979,7 +987,7 @@ async function start() {
           s.warningEvents??={};s.warningEvents[sender]??=[];s.warningEvents[sender].push({at:now,reason});
           const warningCount=expireWarnings(s,sender,now);let penalty="warn";
           const threshold=[5,3,2,1].find(n=>warningCount>=n);if(threshold)penalty=s.customPunishments?.[threshold]??"warn";
-          if(penalty.startsWith("mute")){const mins=Number(penalty.match(/(\d+)/)?.[1]||5);s.mutedUntil[sender]=now+mins*60000;}
+          if(penalty.startsWith("mute")){const duration=parseDuration(penalty.slice(4))||5*60000;s.mutedUntil[sender]=now+duration;}
           const caseEntry=addCase(group,sender,reason,penalty);
           for(const admin of s.notifyAdmins??[]) await safeSendMessage(admin,{text:`Guardian alert for ${group}: ${sender} — ${reason}; warning ${warningCount}; case #${caseEntry.id}; action ${penalty}.`});
           await safeSendMessage(group,{text:`⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${warningCount}. Case #${caseEntry.id}. ${penalty==="warn"?"":"Penalty: "+penalty+"."}`,mentions:[sender]});
