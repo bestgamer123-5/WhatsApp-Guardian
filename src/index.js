@@ -129,11 +129,23 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           mutedUntil,
           warningCount: Object.values(warnings).reduce((sum, value) => sum + Number(value || 0), 0),
           activeMutes: Object.values(mutedUntil).filter(until => Number(until) > Date.now()).length,
-          logs: Array.isArray(state.logs) ? state.logs.slice(-30) : []
+          logs: Array.isArray(state.logs) ? state.logs.slice(-30) : [],
+          cases: Array.isArray(state.cases) ? state.cases.slice(-30) : [],
+          trusted: Array.isArray(state.trusted) ? state.trusted : [],
+          slowmodeMs: Number(state.slowmodeMs || 0),
+          lockUntil: Number(state.lockUntil || 0),
+          antiRaid: state.raid?.enabled !== false,
+          warningExpiryDays: Number(state.warningExpiryDays || 30),
+          reportFrequency: state.reportFrequency || "off"
         };
       }).sort((a, b) => a.name.localeCompare(b.name));
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ connected: whatsappConnected, groups }));
+      const totals = {
+        messagesModerated: groups.reduce((n,g)=>n+g.cases.length,0),
+        activeWarnings: groups.reduce((n,g)=>n+g.warningCount,0),
+        activeMutes: groups.reduce((n,g)=>n+g.activeMutes,0)
+      };
+      res.end(JSON.stringify({ connected: whatsappConnected, groups, totals }));
       return;
     }
     if ((req.url === "/api/group-settings" || req.url === "/api/action") && req.method === "POST") {
@@ -170,6 +182,17 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           state.antispam = body.antispam;
           state.linkFilter = body.linkFilter;
           state.badWords = [...new Set(body.badWords.map(word => word.trim().toLowerCase()))];
+          if (body.antiRaid !== undefined) state.raid.enabled = Boolean(body.antiRaid);
+          if (body.slowmodeSeconds !== undefined) {
+            const seconds = Number(body.slowmodeSeconds);
+            if (!Number.isFinite(seconds) || seconds < 0 || seconds > 3600) throw new Error("Slowmode must be between 0 and 3600 seconds.");
+            state.slowmodeMs = seconds * 1000;
+          }
+          if (body.warningExpiryDays !== undefined) {
+            const days = Number(body.warningExpiryDays);
+            if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error("Warning expiry must be 1–365 days.");
+            state.warningExpiryDays = days;
+          }
           saveDb();
         } else {
           if (typeof body.member !== "string" || !body.member.includes("@")) throw new Error("Invalid member.");
