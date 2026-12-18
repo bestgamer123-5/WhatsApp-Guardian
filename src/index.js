@@ -342,7 +342,9 @@ const defaultGroup = () => ({
   lockUntil:0, slowmodeMs:0, customPunishments:{1:"warn",2:"mute5m",3:"mute15m",5:"mute1h"}, warningExpiryDays:30,
   raid:{enabled:true,joinWindowMs:60000,joinThreshold:8}, schedule:{enabled:false,start:"22:00",end:"07:00",timezone:"UTC"},
   adminPermissions:{}, notifyAdmins:[], reportFrequency:"off", lastReportAt:0,
-  aiModerationEnabled:false, aiAutoRemove:false, aiConfidence:0.90, aiPhraseSuggestions:[], aiReviews:[]
+  aiModerationEnabled:false, aiAutoRemove:false, aiConfidence:0.90, aiPhraseSuggestions:[], aiReviews:[],
+  dryRun:false, warningMuteAt:0, warningMuteDurationMs:300000, warningKickAt:0, rulesText:"Please follow the group rules and respect other members.",
+  stickerScanEnabled:false, stickerScanThreshold:0.95, scamClassifierEnabled:false, imageOcrEnabled:false, welcomeEnabled:false, verificationEnabled:false, recurringAnnouncements:[]
 });
 
 function loadDb() {
@@ -882,7 +884,8 @@ async function start() {
           await safeSendMessage(group, { text: String(customCommand.response || "").slice(0, 1000) }, { quoted: msg });
           continue;
         }
-        if (!senderIsAdmin && !delegated.includes(cmd) && !delegated.includes("*")) {
+        const memberCommands = new Set(["rules","warnings","appeal","report"]);
+        if (!senderIsAdmin && !memberCommands.has(cmd) && !delegated.includes(cmd) && !delegated.includes("*")) {
           await safeSendMessage(group, { text: "Only group admins or permitted moderators can use this command." }, { quoted: msg });
           continue;
         }
@@ -1014,6 +1017,25 @@ async function start() {
           await safeSendMessage(group,{text:"To appeal, contact a group admin privately and include the case number. Ask an admin to check !case."},{quoted:msg});
         } else if (cmd === "settings") {
           await safeSendMessage(group,{text:`Guardian: ${s.enabled===false?"OFF":"ON"}\nAnti-spam: ${s.antispam?"ON":"OFF"}\nLinks: ${s.linkFilter?"ON":"OFF"}\nSlowmode: ${s.slowmodeMs?s.slowmodeMs/1000+"s":"OFF"}\nLock: ${s.lockUntil>now?"ACTIVE":"OFF"}\nWarning expiry: ${s.warningExpiryDays} days\nTrusted members: ${(s.trusted??[]).length}\nAnti-raid: ${s.raid?.enabled?"ON":"OFF"}`},{quoted:msg});
+        } else if (cmd === "set") {
+          const key=String(args[0]||"").toLowerCase(), value=String(args.slice(1).join(" ")||"").trim(), onOff=value.toLowerCase();
+          if(key==="dryrun"&&["on","off"].includes(onOff)){s.dryRun=onOff==="on";saveDb();await safeSendMessage(group,{text:`Dry-run ${onOff}. ${s.dryRun?"Moderation actions will be logged but not applied.":"Moderation actions are live again."}`},{quoted:msg});}
+          else if(key==="warningmute"&&/^\d+$/.test(value)){const n=Number(value);if(n>20)throw new Error("warningMute must be 0–20.");s.warningMuteAt=n;saveDb();await safeSendMessage(group,{text:`Auto-mute threshold set to ${n||"OFF"} warnings.`},{quoted:msg});}
+          else if(key==="warningkick"&&/^\d+$/.test(value)){const n=Number(value);if(n>20)throw new Error("warningKick must be 0–20.");s.warningKickAt=n;saveDb();await safeSendMessage(group,{text:`Auto-kick threshold set to ${n||"OFF"} warnings.`},{quoted:msg});}
+          else if(key==="warningexpiry"&&/^\d+$/.test(value)){const n=Number(value);if(n<1||n>365)throw new Error("warningExpiry must be 1–365 days.");s.warningExpiryDays=n;saveDb();await safeSendMessage(group,{text:`Warning expiry set to ${n} days.`},{quoted:msg});}
+          else if(key==="rules"&&value.length<=1000){s.rulesText=value;saveDb();await safeSendMessage(group,{text:"Group rules updated."},{quoted:msg});}
+          else if(key==="stickers"&&["on","off"].includes(onOff)){s.stickerScanEnabled=onOff==="on";saveDb();await safeSendMessage(group,{text:`Sticker scanning ${onOff}.`},{quoted:msg});}
+          else if(key==="scamclassifier"&&["on","off"].includes(onOff)){s.scamClassifierEnabled=onOff==="on";saveDb();await safeSendMessage(group,{text:`AI scam classifier ${onOff}.`},{quoted:msg});}
+          else if(key==="ocr"&&["on","off"].includes(onOff)){s.imageOcrEnabled=onOff==="on";saveDb();await safeSendMessage(group,{text:`Image OCR ${onOff}.`},{quoted:msg});}
+          else await safeSendMessage(group,{text:"Usage: !set dryRun on|off, warningMute 0–20, warningKick 0–20, warningExpiry 1–365, rules <text>, stickers on|off, scamClassifier on|off, or ocr on|off."},{quoted:msg});
+        } else if (cmd === "rules") {
+          await safeSendMessage(group,{text:s.rulesText||"No group rules have been configured."},{quoted:msg});
+        } else if (cmd === "unwarn") {
+          if(!target) await safeSendMessage(group,{text:"Usage: !unwarn @member"},{quoted:msg});
+          else {s.warningEvents??={};const events=s.warningEvents[target]??[];if(events.length)events.pop();if(!events.length)delete s.warningEvents[target];s.warnings[target]=events.length;if(!events.length)delete s.warnings[target];saveDb();log(group,`One warning removed for ${target}.`);await safeSendMessage(group,{text:`Removed one warning. Remaining: ${events.length}.`,mentions:[target]},{quoted:msg});}
+        } else if (cmd === "whitelist" && ["add","remove"].includes(args[0])) {
+          if(!target) await safeSendMessage(group,{text:"Usage: !whitelist add|remove @member"},{quoted:msg});
+          else {s.trusted??=[];s.trusted=args[0]==="add"?[...new Set([...s.trusted,target])]:s.trusted.filter(x=>x!==target);saveDb();log(group,`${args[0]==="add"?"Whitelisted":"Removed from whitelist"} ${target}.`);await safeSendMessage(group,{text:args[0]==="add"?"Member added to this group's whitelist.":"Member removed from this group's whitelist.",mentions:[target]},{quoted:msg});}
         } else if (cmd === "trust" && ["add","remove"].includes(args[0])) {
           if(!target) await safeSendMessage(group,{text:"Usage: !trust add|remove @member"},{quoted:msg});
           else {s.trusted??=[];s.trusted=args[0]==="add"?[...new Set([...s.trusted,target])]:s.trusted.filter(x=>x!==target);saveDb();await safeSendMessage(group,{text:args[0]==="add"?"Member trusted.":"Member removed from trusted list."},{quoted:msg});}
@@ -1197,16 +1219,19 @@ async function start() {
 
       if (reason) {
         try {
-          if (canAttemptDelete(group, sender)) {
+          if (!s.dryRun && canAttemptDelete(group, sender)) {
             await safeSendMessage(group, { delete: msg.key });
           }
           s.warningEvents??={};s.warningEvents[sender]??=[];s.warningEvents[sender].push({at:now,reason});
           const warningCount=expireWarnings(s,sender,now);let penalty="warn";
           const threshold=[5,3,2,1].find(n=>warningCount>=n);if(threshold)penalty=s.customPunishments?.[threshold]??"warn";
-          if(penalty.startsWith("mute")){const duration=parseDuration(penalty.slice(4))||5*60000;s.mutedUntil[sender]=now+duration;}
-          const caseEntry=addCase(group,sender,reason,penalty);
+          if(s.warningKickAt>0&&warningCount>=s.warningKickAt) penalty="remove";
+          else if(s.warningMuteAt>0&&warningCount>=s.warningMuteAt) penalty=`mute${s.warningMuteDurationMs||300000}`;
+          if(penalty.startsWith("mute")&&!s.dryRun){const duration=parseDuration(penalty.slice(4))||Number(s.warningMuteDurationMs)||5*60000;s.mutedUntil[sender]=now+duration;}
+          if(penalty==="remove"&&!s.dryRun){try{const modMeta=await sock.groupMetadata(group);if(isAdmin(modMeta,normalize(sock.user?.id))&&!isAdmin(modMeta,sender))await sock.groupParticipantsUpdate(group,[sender],"remove");else penalty="warn (kick skipped: admin permissions)";}catch{penalty="warn (kick failed)";}}
+          const caseEntry=addCase(group,sender,reason,s.dryRun?`DRY-RUN ${penalty}`:penalty);
           for(const admin of s.notifyAdmins??[]) await safeSendMessage(admin,{text:`Guardian alert for ${group}: ${sender} — ${reason}; warning ${warningCount}; case #${caseEntry.id}; action ${penalty}.`});
-          await safeSendMessage(group,{text:`⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${warningCount}. Case #${caseEntry.id}. ${penalty==="warn"?"":"Penalty: "+penalty+"."}`,mentions:[sender]});
+          await safeSendMessage(group,{text:`⚠️ @${sender.split("@")[0]}: ${s.dryRun?"dry-run detection":"message removed"} (${reason}). Warning ${warningCount}. Case #${caseEntry.id}. ${penalty==="warn"?"":"Penalty: "+penalty+"."}`,mentions:[sender]});
 
           // Ask the group to choose a proportionate moderation action for repeated flooding.
           if (reason === "message flood" || reason === "repeated message") {
