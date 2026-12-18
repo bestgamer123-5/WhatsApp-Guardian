@@ -1043,7 +1043,7 @@ async function start() {
           const caseId=Number(args[0]);const note=args.slice(1).join(" ").slice(0,500);
           if(!Number.isInteger(caseId)||caseId<1||!note) await safeSendMessage(group,{text:"Usage: !appeal CASE_NUMBER <reason>"},{quoted:msg});
           else {s.appeals??=[];s.appeals.push({caseId,member:sender,reason:note,at:Date.now(),status:"pending"});s.appeals=s.appeals.slice(-100);saveDb();for(const admin of s.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian appeal in ${group}: case #${caseId}, member ${sender}. Reason: ${note}`});await safeSendMessage(group,{text:"Your appeal has been submitted to the configured moderators."},{quoted:msg});}
-        } else if (cmd === "report") {
+        } else if (cmd === "report" && !senderIsAdmin) {
           const note=args.join(" ").slice(0,500);
           if(!note) await safeSendMessage(group,{text:"Usage: !report <what happened>"},{quoted:msg});
           else {s.reports??=[];s.reports.push({member:sender,reason:note,at:Date.now(),status:"open"});s.reports=s.reports.slice(-100);saveDb();for(const admin of s.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian member report in ${group}: ${sender}: ${note}`});await safeSendMessage(group,{text:"Your report has been sent to the configured moderators."},{quoted:msg});}
