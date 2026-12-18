@@ -772,6 +772,11 @@ async function start() {
       const cmd = (command ?? "").toLowerCase();
 
       if (cmd) {
+        const customCommand = (s.customCommands ?? []).find(item => item?.name === cmd);
+        if (customCommand) {
+          await safeSendMessage(group, { text: String(customCommand.response || "").slice(0, 1000) }, { quoted: msg });
+          continue;
+        }
         if (!senderIsAdmin && !delegated.includes(cmd) && !delegated.includes("*")) {
           await safeSendMessage(group, { text: "Only group admins or permitted moderators can use this command." }, { quoted: msg });
           continue;
