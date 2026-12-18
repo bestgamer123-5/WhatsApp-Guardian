@@ -29,7 +29,12 @@ let currentQr = null;
 let whatsappConnected = false;
 let dashboardSocket = null;
 const dashboardMemberNames = new Map();
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
+const GEMINI_KEY_FILE = path.join(DATA_DIR, "gemini-key.json");
+let GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
+try {
+  const savedGemini = JSON.parse(fs.readFileSync(GEMINI_KEY_FILE, "utf8"));
+  if (typeof savedGemini.key === "string" && savedGemini.key.trim()) GEMINI_API_KEY = savedGemini.key.trim();
+} catch {}
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const aiGroupContext = new Map();
 const aiLastRequestAt = new Map();
@@ -88,7 +93,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
     const isPublicDashboardRoute =
       req.url === "/dashboard" || req.url === "/dashboard/" ||
       req.url === "/api/dashboard" ||
-      req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases";
+      req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases" || req.url === "/api/gemini-key";
     if (!isPublicDashboardRoute) {
       if (!username || !password) {
         res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
@@ -173,7 +178,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
       res.end(JSON.stringify({ connected:whatsappConnected,groups,totals,geminiConfigured:Boolean(GEMINI_API_KEY),geminiModel:GEMINI_MODEL }));
       return;
     }
-    if ((req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases") && req.method === "POST") {
+    if ((req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases" || req.url === "/api/gemini-key") && req.method === "POST") {
       try {
         let originHost = "";
         try { originHost = req.headers.origin ? new URL(req.headers.origin).host : ""; }
@@ -191,6 +196,16 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           chunks.push(chunk);
         }
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (req.url === "/api/gemini-key") {
+          const key = typeof body.key === "string" ? body.key.trim() : "";
+          if (!key || key.length < 20 || key.length > 512 || /\s/.test(key)) throw new Error("Enter a valid Gemini API key.");
+          fs.writeFileSync(GEMINI_KEY_FILE, JSON.stringify({ key }), { encoding: "utf8", mode: 0o600 });
+          fs.chmodSync(GEMINI_KEY_FILE, 0o600);
+          GEMINI_API_KEY = key;
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
         const group = body.group;
         if (typeof group !== "string" || !group.endsWith("@g.us")) throw new Error("Invalid group.");
         const state = stateFor(group);
