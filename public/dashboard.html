@@ -68,7 +68,7 @@ main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;al
  </section>
  <section id="page-welcome" class="hidden"><section class="card"><h2>Welcome and goodbye</h2><div class="empty">Welcome-message editing is planned for a later stage. Existing group settings and moderation remain unchanged.</div></section></section>
  <section id="page-leveling" class="hidden"><section class="card"><h2>Leveling</h2><div class="empty">Optional XP and leaderboard features are planned for a later stage.</div></section></section>
- <section id="page-commands" class="hidden"><section class="card"><div class="cardhead"><h2>Guardian commands</h2><input id="commandSearch" placeholder="Search commands…" style="max-width:190px"></div><p class="sub">These are the commands currently implemented in the bot. Run them in the WhatsApp group chat; most moderation commands require group-admin permission.</p><div id="commandList" class="list"></div></section></section>
+ <section id="page-commands" class="hidden"><section class="card"><div class="cardhead"><h2>Custom commands</h2><span class="muted" id="customCommandCount">0 / 20</span></div><p class="sub">Create simple text replies for this group. Members can trigger them with !command. Built-in Guardian commands are reserved.</p><div class="settings"><label>Command name (without !)<input id="customCommandName" maxlength="24" placeholder="rules"></label><label>Reply text<textarea id="customCommandResponse" maxlength="1000" rows="3" placeholder="Group rules: be respectful…"></textarea></label><div class="actions"><button class="primary" id="saveCustomCommand">Create command</button><button id="cancelCustomCommand" class="hidden">Cancel edit</button></div></div><div id="customCommandList" class="list section"></div></section><section class="card section"><div class="cardhead"><h2>Built-in Guardian commands</h2><input id="commandSearch" placeholder="Search commands…" style="max-width:190px"></div><p class="sub">Built-in commands remain managed by Guardian and cannot be replaced by custom replies.</p><div id="commandList" class="list"></div></section></section>
  <section id="page-logs" class="hidden"><section class="card"><h2>Live moderation activity</h2><div id="logs" class="list logs"><div class="empty">Select a group to load activity.</div></div></section></section>
 
 </main>
@@ -76,7 +76,7 @@ main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;al
 <div class="sticky" id="saveBar" hidden><span>You have unsaved changes</span><div class="actions"><button id="resetSettings">Reset</button><button class="primary" id="saveSettings">Save changes</button></div></div>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 <script>
-let data=null,selected=null,words=[],baseline='';
+let data=null,selected=null,words=[],baseline='',editingCustomCommand=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,options={}){const r=await fetch(url,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!r.ok)throw new Error(await r.text()||('HTTP '+r.status));return r.json();}
@@ -114,6 +114,7 @@ function showGroup(g){
  setSwitches(g);$('slowmodeSeconds').value=Math.round((g.slowmodeMs||0)/1000);$('warningExpiryDays').value=g.warningExpiryDays||30;words=[...(g.badWords||[])];renderWords();
  ['slowmodeSeconds','warningExpiryDays'].forEach(id=>$(id).oninput=dirty);
  renderMembers(g);
+ renderCustomCommands(g);
  renderCases(g);
  $('logs').innerHTML=(g.logs||[]).length?g.logs.slice().reverse().map(x=>'<div class="item"><div>'+esc(x.line)+'<small>'+esc(new Date(x.at).toLocaleString())+'</small></div></div>').join(''):'<div class="empty">No activity recorded yet.</div>';
  baseline=snapshot();$('saveBar').hidden=true;
@@ -143,13 +144,29 @@ const commandCatalog=[
  ["!case ID","View a moderation case."],["!appeal","Show the appeal instructions."],["!logs","Show recent Guardian logs."],["!stats","Show group statistics."],["!settings","Show current group settings."],["!schedule on 22:00 07:00 / off","Schedule protection in UTC."],["!backup / !restore","Back up or restore group settings."],["!adminperm @member command|remove","Delegate or revoke a command permission."],["!notify @admin","Configure private admin alerts."],["!report daily|weekly|off","Configure scheduled admin reports."],["!resetall / !resetprotection","Reset saved group protection settings."]
 ];
 function renderCommands(){const q=($('commandSearch')?.value||'').trim().toLowerCase();const rows=commandCatalog.filter(x=>(x[0]+' '+x[1]).toLowerCase().includes(q));$('commandList').innerHTML=rows.map(x=>'<div class="item"><div><strong>'+esc(x[0])+'</strong><small>'+esc(x[1])+'</small></div></div>').join('')||'<div class="empty">No matching commands.</div>';}
-function renderWords(){$('wordCount').textContent=words.length+' configured';$('words').innerHTML=words.length?words.map((w,i)=>'<div class="item"><span>'+esc(w)+'</span><button class="danger" data-remove-word="'+i+'">Remove</button></div>').join(''):'<div class="empty">No blocked words configured. Add a word above to create your first rule.</div>';document.querySelectorAll('[data-remove-word]').forEach(b=>b.onclick=()=>{words.splice(Number(b.dataset.removeWord),1);renderWords();dirty();});}
+
+function renderCustomCommands(g=current()){
+ const list=$('customCommandList');if(!list)return;
+ const commands=Array.isArray(g?.customCommands)?g.customCommands:[];
+ $('customCommandCount').textContent=commands.length+' / 20';
+ list.innerHTML=commands.length?commands.map((c,i)=>'<div class="item"><div><strong>!'+esc(c.name)+'</strong><small>'+esc(c.response)+'</small></div><div class="actions"><button data-edit-custom="'+i+'">Edit</button><button class="danger" data-delete-custom="'+i+'">Delete</button></div></div>').join(''):'<div class="empty">No custom commands yet. Create one above.</div>';
+ list.querySelectorAll('[data-edit-custom]').forEach(b=>b.onclick=()=>{const c=commands[Number(b.dataset.editCustom)];editingCustomCommand=c.name;$('customCommandName').value=c.name;$('customCommandResponse').value=c.response;$('saveCustomCommand').textContent='Save changes';$('cancelCustomCommand').classList.remove('hidden');});
+ list.querySelectorAll('[data-delete-custom]').forEach(b=>b.onclick=async()=>{const c=commands[Number(b.dataset.deleteCustom)];if(!confirm('Delete !'+c.name+'?'))return;await persistCustomCommands(commands.filter(x=>x.name!==c.name));});
+}
+async function persistCustomCommands(commands){
+ try{await api('/api/custom-commands',{method:'POST',body:JSON.stringify({group:selected,commands})});notice('Custom commands saved.');editingCustomCommand=null;$('customCommandName').value='';$('customCommandResponse').value='';$('saveCustomCommand').textContent='Create command';$('cancelCustomCommand').classList.add('hidden');await refresh();}
+ catch(e){notice(e.message,true);}
+}
+\nfunction renderWords(){$('wordCount').textContent=words.length+' configured';$('words').innerHTML=words.length?words.map((w,i)=>'<div class="item"><span>'+esc(w)+'</span><button class="danger" data-remove-word="'+i+'">Remove</button></div>').join(''):'<div class="empty">No blocked words configured. Add a word above to create your first rule.</div>';document.querySelectorAll('[data-remove-word]').forEach(b=>b.onclick=()=>{words.splice(Number(b.dataset.removeWord),1);renderWords();dirty();});}
 async function memberAction(action,member,extra={}){try{await api('/api/action',{method:'POST',body:JSON.stringify({group:selected,action,member,...extra})});notice('Moderation action completed.');await refresh();}catch(e){notice(e.message,true);}}
 async function refresh(){try{data=await api('/api/dashboard');render();}catch(e){notice('Dashboard error: '+e.message,true);}}
 async function save(){try{await api('/api/group-settings',{method:'POST',body:JSON.stringify({group:selected,enabled:$('enabled').checked,antispam:$('antispam').checked,linkFilter:$('linkFilter').checked,badWords:words,antiRaid:$('antiRaid').checked,slowmodeSeconds:Number($('slowmodeSeconds').value),warningExpiryDays:Number($('warningExpiryDays').value)})});notice('Group settings saved.');await refresh();}catch(e){notice(e.message,true);}}
 function page(name){const labels={overview:['Overview','Your WhatsApp group protection at a glance.'],moderation:['Moderation','Review warnings, mutes and recent cases.'],automod:['Auto-mod','Review the protection modules Guardian currently supports.'],welcome:['Welcome and Goodbye','New-member messages and departure settings.'],leveling:['Leveling','Optional activity rewards and leaderboards.'],commands:['Commands','Search the commands currently implemented in Guardian.'],logs:['Logs','Review recent Guardian activity.'],settings:['Settings','Configure the selected group’s protection settings.']};Object.keys(labels).forEach(k=>$('page-'+k).classList.toggle('hidden',k!==name));document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===name));$('pageTitle').textContent=labels[name][0];$('pageSub').textContent=labels[name][1];$('sidebar').classList.remove('open');}
 document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>page(b.dataset.page));
-$('groupSelect').onchange=e=>{selected=e.target.value;if(current())showGroup(current());renderOverviewExtras();};$('groupSearch').oninput=render;$('commandSearch').oninput=renderCommands;renderCommands();$('memberSearch').oninput=()=>{if(current())renderMembers(current());};$('caseSearch').oninput=()=>{if(current())renderCases(current());};
+$('groupSelect').onchange=e=>{selected=e.target.value;if(current())showGroup(current());renderOverviewExtras();};$('groupSearch').oninput=render;$('commandSearch').oninput=renderCommands;renderCommands();
+$('saveCustomCommand').onclick=()=>{const name=$('customCommandName').value.trim().replace(/^!/,'').toLowerCase();const response=$('customCommandResponse').value.trim();if(!/^[a-z0-9_-]{1,24}$/.test(name)){notice('Use 1–24 letters, numbers, _ or - for the command name.',true);return;}if(!response||response.length>1000){notice('Enter a reply of 1–1000 characters.',true);return;}const commands=[...(current()?.customCommands||[])];const existing=commands.findIndex(c=>c.name===editingCustomCommand);if(existing>=0)commands.splice(existing,1);if(commands.some(c=>c.name===name)){notice('That custom command already exists.',true);return;}commands.push({name,response});persistCustomCommands(commands);};
+$('cancelCustomCommand').onclick=()=>{editingCustomCommand=null;$('customCommandName').value='';$('customCommandResponse').value='';$('saveCustomCommand').textContent='Create command';$('cancelCustomCommand').classList.add('hidden');};
+$('memberSearch').oninput=()=>{if(current())renderMembers(current());};$('caseSearch').oninput=()=>{if(current())renderCases(current());};
 $('addWord').onclick=()=>{const w=$('wordInput').value.trim().toLowerCase();if(w&&!words.includes(w)){words.push(w);$('wordInput').value='';renderWords();dirty();}};
 $('saveSettings').onclick=save;$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
 $('menuBtn').onclick=()=>$('sidebar').classList.toggle('open');
