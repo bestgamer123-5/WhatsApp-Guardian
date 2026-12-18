@@ -41,7 +41,7 @@ Commands are restricted to group admins. Mention the member in the same command.
 - `!warnings @member`
 - `!userinfo @member`, `!stats`, `!clearwarnings @member`
 - `!lock 30m` / `!unlock` — soft-lock non-admin messages; the bot deletes messages while active
-- `!slowmode 10s` — enforce a per-member minimum interval (soft enforcement)
+- `!slowmode 10s` / `!slowmode off` — enforce or disable a per-member minimum interval (soft enforcement)
 - `!case 123` and `!appeal` — view a case and explain the appeal route
 - `!settings` — show the current group's configuration
 - `!punishment 1 warn` or `!punishment 3 mute15m` — configure escalation at 1, 2, 3, or 5 warnings
