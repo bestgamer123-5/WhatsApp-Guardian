@@ -797,9 +797,11 @@ async function start() {
         } else if (cmd === "unlock") {
           s.lockUntil=0;saveDb();log(group,"Group soft-lock disabled.");await safeSendMessage(group,{text:"Guardian soft-lock disabled."},{quoted:msg});
         } else if (cmd === "slowmode") {
-          const duration=parseDuration(args[0]);
-          if(!duration||duration>3600000) await safeSendMessage(group,{text:"Usage: !slowmode 10s (maximum 1 hour)."},{quoted:msg});
-          else {s.slowmodeMs=duration;s.slowmodeLast??={};saveDb();await safeSendMessage(group,{text:`Soft slowmode set to ${args[0]}.`},{quoted:msg});}
+          if(args[0]==="off"){s.slowmodeMs=0;saveDb();await safeSendMessage(group,{text:"Soft slowmode disabled."},{quoted:msg});}
+          else {const duration=parseDuration(args[0]);
+            if(!duration||duration>3600000) await safeSendMessage(group,{text:"Usage: !slowmode 10s or !slowmode off (maximum 1 hour)."},{quoted:msg});
+            else {s.slowmodeMs=duration;s.slowmodeLast??={};saveDb();await safeSendMessage(group,{text:`Soft slowmode set to ${args[0]}.`},{quoted:msg});}
+          }
         } else if (cmd === "case") {
           const item=(s.cases??[]).find(c=>c.id===Number(args[0]));
           await safeSendMessage(group,{text:item?`Case #${item.id}\nMember: ${item.member}\nDate: ${item.at}\nReason: ${item.reason}\nAction: ${item.action}`:"Case not found."},{quoted:msg});
