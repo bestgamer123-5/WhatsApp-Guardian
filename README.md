@@ -39,11 +39,27 @@ Commands are restricted to group admins. Mention the member in the same command.
 - `!unmute @member` — clear the member's soft mute
 - `!clear @member` — clear the member's soft mute, warning count, and recent spam/flood history
 - `!warnings @member`
+- `!userinfo @member`, `!stats`, `!clearwarnings @member`
+- `!lock 30m` / `!unlock` — soft-lock non-admin messages; the bot deletes messages while active
+- `!slowmode 10s` — enforce a per-member minimum interval (soft enforcement)
+- `!case 123` and `!appeal` — view a case and explain the appeal route
+- `!settings` — show the current group's configuration
+- `!punishment 1 warn` or `!punishment 3 mute15m` — configure escalation at 1, 2, 3, or 5 warnings
+- `!trust add|remove @member` — exempt trusted members from automated filters
+- `!schedule on 22:00 07:00` / `!schedule off` — schedule protection in UTC
+- `!backup` and `!restore` — save/restore this group's settings (reply to the backup text)
+- `!adminperm @member command` / `!adminperm @member remove` — delegate one command to a moderator
+- `!notify @admin` — send private alerts to a current group admin
+- `!report daily|weekly|off` — send scheduled summaries to configured alert admins
 - `!antispam on` or `!antispam off`
 - `!links on` or `!links off`
 - `!badword add WORD`
 - `!badword remove WORD`
 - `!logs`
+
+The bot also records join/leave events and raises anti-raid alerts when a burst of joins is detected. Anti-raid alerts notify configured admins; the bot does not automatically punish new members. Warning expiry defaults to 30 days and can be changed in the dashboard. The dashboard exposes per-group anti-raid, slowmode, and warning-expiry settings, along with recent cases and activity.
+
+**Important:** WhatsApp does not provide a native group-wide timed lock or per-member slowmode through this integration. These are soft controls enforced by deleting non-admin messages, so they require the bot to remain a group admin. Scheduled protection uses UTC. Automatic reports are sent only after at least one admin is configured with `!notify @admin`.
 
 ## Private web dashboard
 
