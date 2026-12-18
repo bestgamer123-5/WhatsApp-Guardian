@@ -84,7 +84,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
     const isPublicDashboardRoute =
       req.url === "/dashboard" || req.url === "/dashboard/" ||
       req.url === "/api/dashboard" ||
-      req.url === "/api/group-settings" || req.url === "/api/action";
+      req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands";
     if (!isPublicDashboardRoute) {
       if (!username || !password) {
         res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
@@ -139,7 +139,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           enabled: state.enabled !== false,
           antispam: Boolean(state.antispam),
           linkFilter: Boolean(state.linkFilter),
-          badWords: Array.isArray(state.badWords) ? state.badWords : [],
+          badWords: Array.isArray(state.badWords) ? state.badWords : [],\n          customCommands: Array.isArray(state.customCommands) ? state.customCommands : [],
           warnings,
           mutedUntil,
           warningCount: Object.values(warnings).reduce((sum, value) => sum + Number(value || 0), 0),
@@ -164,7 +164,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
       res.end(JSON.stringify({ connected: whatsappConnected, groups, totals }));
       return;
     }
-    if ((req.url === "/api/group-settings" || req.url === "/api/action") && req.method === "POST") {
+    if ((req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands") && req.method === "POST") {
       try {
         let originHost = "";
         try { originHost = req.headers.origin ? new URL(req.headers.origin).host : ""; }
@@ -187,7 +187,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         const state = stateFor(group);
         state.warnings ??= {};
         state.mutedUntil ??= {};
-        if (req.url === "/api/group-settings") {
+        if (req.url === "/api/custom-commands") {\n          if (!Array.isArray(body.commands) || body.commands.length > 20) throw new Error("You can save up to 20 custom commands per group.");\n          const reserved = new Set(["help","dash","dashboard","groups","add","gone","first","mute","unmute","clear","warnings","clearwarnings","remove","userinfo","antispam","links","badword","punishment","lock","unlock","slowmode","trust","case","appeal","logs","stats","settings","schedule","backup","restore","adminperm","notify","report","resetall","resetprotection","abuse"]);\n          const names = new Set();\n          const commands = body.commands.map(item => {\n            const name = String(item?.name || "").trim().toLowerCase();\n            const response = String(item?.response || "").trim();\n            if (!/^[a-z0-9_-]{1,24}$/.test(name)) throw new Error("Custom command names must use 1–24 letters, numbers, _ or -.");\n            if (reserved.has(name)) throw new Error("!" + name + " is a built-in Guardian command.");\n            if (names.has(name)) throw new Error("Duplicate custom command: !" + name);\n            if (!response || response.length > 1000) throw new Error("Each reply must contain 1–1000 characters.");\n            names.add(name); return { name, response };\n          });\n          state.customCommands = commands;\n          saveDb();\n        } else if (req.url === "/api/group-settings") {
           if (typeof body.enabled !== "boolean" || typeof body.antispam !== "boolean" || typeof body.linkFilter !== "boolean") {
             throw new Error("Invalid protection settings.");
           }
