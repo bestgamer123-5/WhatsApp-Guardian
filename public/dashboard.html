@@ -59,10 +59,11 @@ main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;al
  <section id="page-automod" class="hidden">
   <section class="card">
    <div class="cardhead"><h2>Gemini AI moderation</h2><span id="geminiStatus" class="badge">Checking connection…</span></div>
-   <p class="sub">Gemini analyses incoming text with a short temporary group context. Message content is sent to Google for classification; Guardian does not keep a chat archive. API keys stay on the server.</p>
+   <p class="sub">Gemini analyses incoming text with a short temporary group context. Message content is sent to Google for classification; Guardian does not keep a chat archive. API keys stay on the server. Google may use free-tier content to improve its products, so do not send sensitive personal information.</p>
    <div class="section">
     <label for="aiKeyInput">Gemini API key</label>
-    <div class="actions"><input id="aiKeyInput" type="password" autocomplete="off" placeholder="Paste your Gemini API key" style="flex:1;min-width:180px"><button type="button" id="toggleAiKey">Show</button><button type="button" class="primary" id="saveAiKey">Save key</button></div>
+    <div class="actions"><input id="aiKeyInput" type="password" autocomplete="off" placeholder="Paste your Gemini API key" style="flex:1;min-width:180px"><button type="button" id="toggleAiKey">Show</button><button type="button" class="primary" id="saveAiKey">Save key</button><button type="button" id="testGemini">Test connection</button></div>
+    <p id="geminiDiagnostics" class="sub">Connection has not been tested yet.</p>
     <p class="sub">The key is stored on Guardian’s server and is never displayed again.</p>
    </div>
    <div class="row"><span>Model</span><strong id="geminiModel">—</strong></div>
@@ -129,6 +130,7 @@ function renderAi(g){
  $('geminiStatus').textContent=configured?'API key configured':'API key missing';
  $('geminiStatus').className='badge'+(configured?'':' red');
  $('geminiModel').textContent=data?.geminiModel||'Gemini model not configured';
+ $('geminiDiagnostics').textContent=data?.geminiLastError?'Last Gemini error: '+data.geminiLastError:data?.geminiLastSuccessAt?'Last successful request: '+new Date(data.geminiLastSuccessAt).toLocaleString()+' · queued: '+Number(data.geminiQueueDepth||0):'No successful Gemini request recorded yet.';
  $('aiEnabled').checked=Boolean(g.aiModerationEnabled);$('aiAutoRemove').checked=Boolean(g.aiAutoRemove);
  $('aiEnabled').disabled=!configured;$('aiAutoRemove').disabled=!configured;
  $('aiConfidence').value=Math.round((Number(g.aiConfidence)||0.90)*100);
@@ -142,6 +144,7 @@ function renderAi(g){
 }
 async function saveAiPhrase(action,term){try{await api('/api/ai-phrases',{method:'POST',body:JSON.stringify({group:selected,action,term})});notice(action==='approve'?'Phrase added to blocked words.':'Suggestion dismissed.');await refresh();}catch(e){notice(e.message,true);}}
 async function saveGeminiKey(){const key=$('aiKeyInput').value.trim();if(!key){notice('Paste your Gemini API key first.',true);return;}try{await api('/api/gemini-key',{method:'POST',body:JSON.stringify({group:selected,key})});$('aiKeyInput').value='';notice('Gemini API key saved securely.');await refresh();}catch(e){notice(e.message,true);}}
+async function testGemini(){const button=$('testGemini');button.disabled=true;button.textContent='Testing…';try{const result=await api('/api/gemini-test',{method:'POST',body:JSON.stringify({})});notice('Gemini works: '+result.model);$('geminiDiagnostics').textContent='Connection successful · '+result.model+' · '+result.answer;await refresh();}catch(e){$('geminiDiagnostics').textContent='Gemini test failed: '+e.message;notice(e.message,true);}finally{button.disabled=false;button.textContent='Test connection';}}
 async function saveAiSettings(){try{await api('/api/ai-settings',{method:'POST',body:JSON.stringify({group:selected,enabled:$('aiEnabled').checked,autoRemove:$('aiAutoRemove').checked,confidence:Number($('aiConfidence').value)/100})});notice('Gemini settings saved.');await refresh();}catch(e){notice(e.message,true);}}
 function showGroup(g){
  $('groupBadge').textContent=g.name;$('groupBadge').className='badge'+(g.enabled?'':' red');
@@ -207,7 +210,7 @@ $('saveCustomCommand').onclick=()=>{const name=$('customCommandName').value.trim
 $('cancelCustomCommand').onclick=()=>{editingCustomCommand=null;$('customCommandName').value='';$('customCommandResponse').value='';$('saveCustomCommand').textContent='Create command';$('cancelCustomCommand').classList.add('hidden');};
 $('memberSearch').oninput=()=>{if(current())renderMembers(current());};$('caseSearch').oninput=()=>{if(current())renderCases(current());};
 $('addWord').onclick=()=>{const w=$('wordInput').value.trim().toLowerCase();if(w&&!words.includes(w)){words.push(w);$('wordInput').value='';renderWords();dirty();}};
-$('saveSettings').onclick=save;$('saveAiSettings').onclick=saveAiSettings;$('saveAiKey').onclick=saveGeminiKey;$('toggleAiKey').onclick=()=>{const field=$('aiKeyInput');field.type=field.type==='password'?'text':'password';$('toggleAiKey').textContent=field.type==='password'?'Show':'Hide';};$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
+$('saveSettings').onclick=save;$('saveAiSettings').onclick=saveAiSettings;$('saveAiKey').onclick=saveGeminiKey;$('testGemini').onclick=testGemini;$('toggleAiKey').onclick=()=>{const field=$('aiKeyInput');field.type=field.type==='password'?'text':'password';$('toggleAiKey').textContent=field.type==='password'?'Show':'Hide';};$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
 $('menuBtn').onclick=()=>$('sidebar').classList.toggle('open');
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('groupSearch').focus();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!$('saveBar').hidden)save();}});
 refresh();setInterval(()=>{if($('saveBar').hidden)refresh();else{api('/api/dashboard').then(next=>{data=next;renderOverviewExtras();}).catch(()=>{});}},20000);
