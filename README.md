@@ -88,3 +88,26 @@ There is no guarantee that a free cloud tier will provide always-on compute or p
 - Test in a small group before enabling filters in a busy group.
 - The bot currently stores group settings and recent moderation logs in a local JSON file. For a single bot process this is simple; do not run multiple replicas against the same files.
 - The bot cannot guarantee deletion in every situation. WhatsApp connectivity, admin status, and message type affect what is possible.
+
+
+## Configuration
+
+Copy `.env.example` to `.env` when running locally. On a hosting panel, configure the same variables in the service environment. Keep `WEB_USER`, `WEB_PASSWORD`, and Gemini API keys private.
+
+Guardian stores group settings, warning history, punishments, and moderation records in `data/guardian.sqlite` (SQLite). Existing `data/groups.json` data is imported automatically when the SQLite database is empty. Keep the `data/` and `auth_info/` directories persistent across restarts.
+
+## Moderation controls
+
+New optional controls are disabled by default and can be configured per group by an administrator:
+
+- `!set dryRun on|off` — simulate moderation actions without deleting messages or applying punishments.
+- `!set warningMute 0-20` — automatically soft-mute at this warning count; `0` disables it.
+- `!set warningKick 0-20` — automatically remove at this warning count; `0` disables it.
+- `!set warningExpiry 1-365` — warning expiry in days.
+- `!set rules <text>` — set the group's rules text.
+- `!rules` — show the current group rules.
+- `!unwarn @member` — remove one warning.
+- `!whitelist add|remove @member` — manage the per-group trusted/whitelist list.
+- `!set stickers on|off`, `!set scamClassifier on|off`, and `!set ocr on|off` — reserved per-group switches; the corresponding scanning pipelines are not yet implemented.
+
+The auto-kick threshold requires Guardian to be a group admin. Dry-run should be used to review behavior before enabling automated punishments.
