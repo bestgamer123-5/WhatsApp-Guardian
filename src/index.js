@@ -154,7 +154,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           warnings,
           mutedUntil,
           warningCount: Object.values(warnings).reduce((sum, value) => sum + Number(value || 0), 0),
-          activeMutes: Object.values(mutedUntil).filter(until => Number(until) > Date.now()).length,
+          activeMutes: Object.values(mutedUntil).filter(until => until === "permanent" || Number(until) > Date.now()).length,
           logs: Array.isArray(state.logs) ? state.logs.slice(-30) : [],
           cases: Array.isArray(state.cases) ? state.cases.slice(-30) : [],
           caseCount: Math.max(Number(state.totalCases || 0), Array.isArray(state.cases) ? state.cases.length : 0),
@@ -277,16 +277,17 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
             const entry = addCase(group, member, reason, "warn");
             log(group, `Dashboard warning issued to ${member} (case #${entry.id}).`);
           } else if (body.action === "mute") {
+            const permanent = String(body.durationMinutes).toLowerCase() === "eternity";
             const duration = Number(body.durationMinutes);
-            if (!Number.isInteger(duration) || duration < 1 || duration > 10080) throw new Error("Mute duration must be 1–10080 minutes.");
+            if (!permanent && (!Number.isInteger(duration) || duration < 1 || duration > 10080)) throw new Error("Mute duration must be 1–10080 minutes or eternity.");
             const reason = String(body.reason || "").trim().slice(0, 240);
             if (!reason) throw new Error("A reason is required for a mute.");
             if (!dashboardSocket || !whatsappConnected) throw new Error("WhatsApp is not connected.");
             const metadata = await dashboardSocket.groupMetadata(group);
             if (!isAdmin(metadata, normalize(dashboardSocket.user?.id))) throw new Error("Guardian must be a group admin to moderate members.");
             if (isAdmin(metadata, member)) throw new Error("Guardian will not mute a group admin.");
-            state.mutedUntil[member] = Date.now() + duration * 60000;
-            const entry = addCase(group, member, reason, `mute ${duration}m`);
+            state.mutedUntil[member] = permanent ? "permanent" : Date.now() + duration * 60000;
+            const entry = addCase(group, member, reason, permanent ? "permanent mute" : `mute ${duration}m`);
             log(group, `Dashboard soft-muted ${member} (case #${entry.id}).`);
           } else if (body.action === "remove") {
             const reason = String(body.reason || "").trim().slice(0, 240);
@@ -505,6 +506,7 @@ async function analyzeGeminiMessage(group, sender, body, state) {
 }
 
 function parseDuration(value) {
+  if (/^(eternity|forever|permanent)$/i.test(String(value ?? "").trim())) return "permanent";
   const m = /^(\d+)(s|m|h|d)$/i.exec(value ?? "");
   if (!m) return null;
   const amount = Number(m[1]);
@@ -888,7 +890,7 @@ async function start() {
 
       // A soft mute deletes messages from the selected member until expiry.
       const mutedUntil = s.mutedUntil[sender] ?? 0;
-      if (mutedUntil > now) {
+      if (mutedUntil === "permanent" || Number(mutedUntil) > now) {
         if (canAttemptDelete(group, sender)) {
           await safeSendMessage(group, { delete: msg.key });
         }
@@ -958,8 +960,8 @@ async function start() {
         } else if (cmd === "help") {
           await safeSendMessage(group, { text:
             "WhatsApp Guardian commands:\n" +
-            "!mute @member 30m — soft-mute (delete their messages)\n" +
-            "!unmute @member\n" +
+            "!mute @member 30m or !mute @all 30m — soft-mute (use eternity for permanent)\n" +
+            "!unmute @member or !unmute @all\n" +
             "!warnings @member\n" +
             "!userinfo @member | !stats | !clearwarnings @member\n" +
             "!punishment 1|2|3|5 warn|mute5m — configure escalation\n" +
@@ -1016,7 +1018,7 @@ async function start() {
           }
         } else if (cmd === "userinfo") {
           if(!target) await safeSendMessage(group,{text:"Usage: !userinfo @member"},{quoted:msg});
-          else {const count=expireWarnings(s,target);const mute=s.mutedUntil[target]>now?new Date(s.mutedUntil[target]).toLocaleString():"none";const cases=(s.cases??[]).filter(c=>c.member===target).slice(-5);await safeSendMessage(group,{text:`Member: @${target.split("@")[0]}\nWarnings: ${count}\nSoft mute: ${mute}\nTrusted: ${isTrusted(s,target)?"yes":"no"}\nRecent cases: ${cases.map(c=>"#"+c.id+" "+c.reason).join("; ")||"none"}`,mentions:[target]},{quoted:msg});}
+          else {const count=expireWarnings(s,target);const mute=s.mutedUntil[target]==="permanent"?"permanent":s.mutedUntil[target]>now?new Date(s.mutedUntil[target]).toLocaleString():"none";const cases=(s.cases??[]).filter(c=>c.member===target).slice(-5);await safeSendMessage(group,{text:`Member: @${target.split("@")[0]}\nWarnings: ${count}\nSoft mute: ${mute}\nTrusted: ${isTrusted(s,target)?"yes":"no"}\nRecent cases: ${cases.map(c=>"#"+c.id+" "+c.reason).join("; ")||"none"}`,mentions:[target]},{quoted:msg});}
         } else if (cmd === "stats") {
           const warnings=Object.values(s.warnings??{}).reduce((n,v)=>n+Number(v||0),0);const mutes=Object.values(s.mutedUntil??{}).filter(v=>v>now).length;
           await safeSendMessage(group,{text:`Group stats\nCases: ${(s.cases??[]).length}\nWarnings: ${warnings}\nActive soft-mutes: ${mutes}\nTrusted members: ${(s.trusted??[]).length}`},{quoted:msg});
@@ -1150,20 +1152,39 @@ async function start() {
             `Commands: !help, !gone, !add, !dash, !mute, !unmute, !clear, !warnings, !antispam, !links, !badword, !remove, !logs`;
           await safeSendMessage(group, { text: dashboardText.slice(0, 3500) }, { quoted: msg });
         } else if (cmd === "mute") {
+          const allTarget = /^@?all$/i.test(args[0] ?? "");
           const duration = parseDuration(args[1]);
-          if (!target || !duration) {
-            await safeSendMessage(group, { text: "Usage: !mute @member 30m (use s, m, h, or d; max 7 days)." }, { quoted: msg });
+          if ((!allTarget && !target) || !duration) {
+            await safeSendMessage(group, { text: "Usage: !mute @member 30m or !mute @all 30m (or eternity for a permanent mute)." }, { quoted: msg });
+          } else if (allTarget) {
+            const members = (metadata.participants ?? [])
+              .map(p => normalize(p.id || p.phoneNumber || p.lid || ""))
+              .filter(member => member && !isAdmin(metadata, member));
+            const until = duration === "permanent" ? "permanent" : now + duration;
+            for (const member of members) s.mutedUntil[member] = until;
+            saveDb();
+            log(group, `Soft-muted all ${members.length} non-admin members for ${args[1]}.`);
+            await safeSendMessage(group, { text: `Soft mute applied to ${members.length} non-admin members for ${args[1]}.` }, { quoted: msg });
           } else if (isAdmin(metadata, target)) {
             await safeSendMessage(group, { text: "I won't soft-mute another group admin." }, { quoted: msg });
           } else {
-            s.mutedUntil[target] = now + duration;
+            s.mutedUntil[target] = duration === "permanent" ? "permanent" : now + duration;
+            saveDb();
             log(group, `Soft-muted ${target} for ${args[1]} (messages will be deleted).`);
             await safeSendMessage(group, { text: `Soft mute enabled for ${args[1]}.` }, { quoted: msg });
           }
         } else if (cmd === "unmute") {
-          if (!target) await safeSendMessage(group, { text: "Mention a member: !unmute @member" }, { quoted: msg });
-          else {
+          const allTarget = /^@?all$/i.test(args[0] ?? "");
+          if (!allTarget && !target) await safeSendMessage(group, { text: "Mention a member or use !unmute @all." }, { quoted: msg });
+          else if (allTarget) {
+            const count = Object.keys(s.mutedUntil ?? {}).length;
+            s.mutedUntil = {};
+            saveDb();
+            log(group, `Cleared all ${count} soft mutes in this group.`);
+            await safeSendMessage(group, { text: `Cleared ${count} soft mute(s) in this group.` }, { quoted: msg });
+          } else {
             delete s.mutedUntil[target];
+            saveDb();
             log(group, `Soft mute cleared for ${target}.`);
             await safeSendMessage(group, { text: "Soft mute cleared." }, { quoted: msg });
           }
