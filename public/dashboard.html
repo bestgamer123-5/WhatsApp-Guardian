@@ -73,7 +73,6 @@ function render(){
  $('connection').textContent=data.connected?'WhatsApp connected':'WhatsApp disconnected';
  $('connection').className=data.connected?'status':'error';
  $('totalGroups').textContent=data.groups.length;
- $('enabledGroups').textContent=data.groups.filter(g=>g.enabled).length;
  $('moderatedCount').textContent=data.totals?.messagesModerated??data.groups.reduce((n,g)=>n+g.cases.length,0);
  $('warningCount').textContent=data.totals?.activeWarnings??data.groups.reduce((n,g)=>n+g.warningCount,0);
  $('muteCount').textContent=data.totals?.activeMutes??data.groups.reduce((n,g)=>n+g.activeMutes,0);
