@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import crypto from "node:crypto";
+import Database from "better-sqlite3";
 import QRCode from "qrcode";
 
 const DATA_DIR = path.resolve("data");
@@ -347,9 +348,26 @@ const defaultGroup = () => ({
   stickerScanEnabled:false, stickerScanThreshold:0.95, scamClassifierEnabled:false, imageOcrEnabled:false, welcomeEnabled:false, verificationEnabled:false, recurringAnnouncements:[]
 });
 
+const SQLITE_FILE = path.join(DATA_DIR, "guardian.sqlite");
+const sqlite = new Database(SQLITE_FILE);
+sqlite.pragma("journal_mode = WAL");
+sqlite.exec("CREATE TABLE IF NOT EXISTS group_state (group_jid TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+const readSqliteGroups = () => Object.fromEntries(sqlite.prepare("SELECT group_jid, state_json FROM group_state").all().map(row => {
+  try { return [row.group_jid, JSON.parse(row.state_json)]; } catch { return [row.group_jid, {}]; }
+}));
 function loadDb() {
-  try { return JSON.parse(fs.readFileSync(DB_FILE, "utf8")); }
-  catch { return {}; }
+  const existing = readSqliteGroups();
+  if (Object.keys(existing).length) return existing;
+  try {
+    const legacy = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
+    if (legacy && typeof legacy === "object" && !Array.isArray(legacy)) {
+      const insert = sqlite.prepare("INSERT OR REPLACE INTO group_state (group_jid,state_json,updated_at) VALUES (?,?,?)");
+      const migrate = sqlite.transaction(rows => { for (const [jid,state] of Object.entries(rows)) insert.run(jid, JSON.stringify(state), Date.now()); });
+      migrate(legacy);
+      return legacy;
+    }
+  } catch {}
+  return {};
 }
 const db = loadDb();
 const pendingGoneSelections = new Map();
@@ -391,7 +409,11 @@ for (const group of Object.keys(db)) {
   db[group].linkFilter = true;
 }
 function saveDb() {
-  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+  const upsert = sqlite.prepare("INSERT INTO group_state (group_jid,state_json,updated_at) VALUES (?,?,?) ON CONFLICT(group_jid) DO UPDATE SET state_json=excluded.state_json, updated_at=excluded.updated_at");
+  const persist = sqlite.transaction(() => {
+    for (const [jid,state] of Object.entries(db)) upsert.run(jid, JSON.stringify(state), Date.now());
+  });
+  persist();
 }
 function stateFor(groupJid) {
   db[groupJid] ??= defaultGroup();
