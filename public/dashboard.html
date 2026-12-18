@@ -2,104 +2,123 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WhatsApp Guardian · Dashboard</title>
+<title>Guardian · Control Panel</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#121e30;--panel2:#19283d;--line:#293b54;--text:#edf3fb;--muted:#9aabc1;--green:#40d6a0;--red:#ff7474;--blue:#83b7ff}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,sans-serif}
-header{padding:24px clamp(16px,4vw,48px);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px}
-h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 16px}.sub{color:var(--muted);font-size:13px;margin-top:4px}
-main{max-width:1200px;margin:auto;padding:24px clamp(14px,4vw,40px) 48px}
-.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:22px}
-.panel,.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:17px}
-.stat strong{font-size:27px;display:block}.stat span{color:var(--muted);font-size:13px}
-.layout{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:16px}
-.group-list{display:grid;gap:8px;max-height:650px;overflow:auto}
-.group{width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px;cursor:pointer}
-.group.active{border-color:var(--blue);background:#203550}.group small{display:block;color:var(--muted);margin-top:4px}
-.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
-.row:last-child{border:0}.muted{color:var(--muted)}button,.button{background:#28476b;color:white;border:0;border-radius:8px;padding:9px 12px;cursor:pointer;font:inherit}
-button.secondary{background:#26364b}button.danger{background:#713b45}
-input,select{background:#0c1727;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;max-width:100%}
-input[type=checkbox]{width:18px;height:18px;accent-color:var(--green)}
-.settings{display:grid;gap:8px}.toggle{display:flex;align-items:center;justify-content:space-between;padding:12px;background:var(--panel2);border-radius:9px}
-.actions{display:flex;gap:8px;flex-wrap:wrap}.section{margin-top:18px}.list{display:grid;gap:8px}.item{padding:10px;background:var(--panel2);border-radius:9px;display:flex;justify-content:space-between;gap:12px;align-items:center;overflow-wrap:anywhere}
-.item small{color:var(--muted)}.logs{max-height:260px;overflow:auto}.status{color:var(--green)}.error{color:var(--red)}.empty{color:var(--muted);padding:12px 0}
-#notice{min-height:22px;color:var(--green);margin:10px 0}
-@media(max-width:800px){.layout{grid-template-columns:1fr}.group-list{max-height:220px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}header{align-items:flex-start;flex-direction:column}}
+:root{color-scheme:dark;--bg:#0b0e17;--side:#101522;--card:#151c2c;--card2:#1b2538;--line:#28334a;--text:#eef2ff;--muted:#929db4;--accent:#818cf8;--accent2:#6366f1;--green:#34d399;--red:#fb7185;--amber:#fbbf24}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}button,input,select{font:inherit}button{cursor:pointer;border:1px solid var(--line);background:var(--card2);color:var(--text);padding:9px 12px;border-radius:10px;transition:.16s}button:hover{border-color:var(--accent);filter:brightness(1.12)}button.primary{background:var(--accent2);border-color:var(--accent2)}button.danger{background:#512637;color:#fecdd3;border-color:#783449}input,select{background:#0d1422;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px;min-width:0;max-width:100%}
+.shell{min-height:100vh;display:grid;grid-template-columns:236px minmax(0,1fr)}aside{background:var(--side);border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;gap:24px}.brand{display:flex;gap:11px;align-items:center;padding:0 9px}.brandmark{width:36px;height:36px;border-radius:12px;background:linear-gradient(135deg,#818cf8,#4f46e5);display:grid;place-items:center;font-weight:900}.brand strong{font-size:16px}.brand small{display:block;color:var(--muted);font-size:11px;margin-top:2px}.navlabel{color:#69758e;font-size:10px;letter-spacing:.14em;text-transform:uppercase;padding:0 11px;margin-bottom:7px}.nav{display:grid;gap:4px}.nav button{background:transparent;border-color:transparent;text-align:left;color:#aeb8cc;padding:11px;display:flex;gap:12px;align-items:center}.nav button.active,.nav button:hover{background:#202943;border-color:#303e5e;color:#fff}.ico{width:18px;text-align:center;color:#a5b4fc;font-size:15px}.sidefoot{margin-top:auto;padding:12px;color:var(--muted);font-size:11px;border-top:1px solid var(--line)}
+main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:25px}.top-left{display:flex;align-items:center;gap:12px;min-width:0}.mobile-brand{display:none}.switcher{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.switcher select{min-width:230px}.search{width:min(260px,42vw)}.connection{font-size:12px;color:var(--green);background:#12372f;padding:8px 11px;border-radius:30px;white-space:nowrap}.connection.off{color:var(--red);background:#3c202c}.pagehead{display:flex;justify-content:space-between;gap:12px;align-items:flex-end;margin-bottom:20px}.pagehead h1{font-size:25px;margin:0;letter-spacing:-.03em}.muted{color:var(--muted)}.sub{color:var(--muted);margin-top:5px;font-size:12px}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:17px}.card,.stat{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:17px;min-width:0}.stat .label{font-size:12px;color:var(--muted)}.stat strong{font-size:27px;display:block;margin-top:9px;letter-spacing:-.03em}.stat .hint{font-size:11px;color:var(--muted);margin-top:4px}.contentgrid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:14px}.card h2{font-size:15px;margin:0 0 14px}.cardhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.cardhead h2{margin:0}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}.list{display:grid;gap:8px}.item{padding:11px;background:var(--card2);border:1px solid #27334a;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;overflow-wrap:anywhere}.item small{display:block;color:var(--muted);margin-top:4px}.badge{font-size:10px;border-radius:20px;padding:5px 8px;background:#163b32;color:#6ee7b7;white-space:nowrap}.badge.red{background:#49232e;color:#fda4af}.badge.amber{background:#44351b;color:#fcd34d}.empty{color:var(--muted);padding:20px 8px;text-align:center;border:1px dashed #34415a;border-radius:11px}.toggle{display:flex;align-items:center;justify-content:space-between;padding:12px 13px;background:var(--card2);border:1px solid #28344b;border-radius:10px}.switch{appearance:none;width:38px;height:22px;border-radius:30px;background:#45516a;position:relative;cursor:pointer;transition:.18s;padding:0}.switch:before{content:'';position:absolute;width:16px;height:16px;top:3px;left:3px;border-radius:50%;background:white;transition:.18s}.switch:checked{background:var(--accent2)}.switch:checked:before{left:19px}.settings{display:grid;gap:9px}.actions{display:flex;gap:8px;flex-wrap:wrap}.section{margin-top:18px}.logs{max-height:300px;overflow:auto}.hidden{display:none!important}.statusdot{width:7px;height:7px;display:inline-block;border-radius:50%;background:var(--green);margin-right:6px}.statusdot.off{background:var(--red)}.groupinitial{width:32px;height:32px;flex:none;border-radius:10px;background:#2a3450;color:#c7d2fe;display:grid;place-items:center;font-weight:700}.groupoption{display:flex;align-items:center;gap:9px}.sticky{position:fixed;bottom:0;left:236px;right:0;background:#111a2aee;backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:13px 28px;display:flex;justify-content:space-between;align-items:center;gap:12px;z-index:5}.sticky[hidden]{display:none}.toast{position:fixed;right:20px;bottom:82px;background:#202b41;border:1px solid #435273;border-radius:12px;padding:12px 16px;box-shadow:0 12px 40px #0008;z-index:9;max-width:min(90vw,420px)}.toast.error{border-color:#a3445a;color:#fecdd3}.skeleton{height:68px;border-radius:12px;background:linear-gradient(90deg,#172033,#25314a,#172033);background-size:200% 100%;animation:shimmer 1.2s infinite}@keyframes shimmer{to{background-position:-200% 0}}.mobile-menu{display:none}
+@media(max-width:900px){.shell{grid-template-columns:190px minmax(0,1fr)}.sticky{left:190px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.contentgrid{grid-template-columns:1fr}}
+@media(max-width:650px){.shell{display:block}aside{position:fixed;z-index:10;inset:0 auto 0 0;width:255px;transform:translateX(-105%);transition:.2s;box-shadow:20px 0 60px #0008}aside.open{transform:translateX(0)}main{padding:15px 13px 100px}.mobile-menu{display:inline-flex}.mobile-brand{display:block}.topbar{align-items:flex-start;flex-wrap:wrap}.top-left{width:100%}.switcher{width:100%}.switcher select{flex:1;min-width:0}.search{width:100%;flex:1}.connection{margin-left:auto}.pagehead{align-items:flex-start;flex-direction:column}.cards{gap:9px}.stat{padding:13px}.stat strong{font-size:23px}.sticky{left:0;padding:11px 13px}.sticky span{font-size:12px}.brand{margin-top:10px}}
 </style>
 </head>
 <body>
-<header><div><h1>WhatsApp Guardian</h1><div class="sub">Private moderation dashboard</div></div><div id="connection" class="status">Loading…</div></header>
+<div class="shell">
+<aside id="sidebar">
+ <div class="brand"><div class="brandmark">G</div><div><strong>Guardian</strong><small>WhatsApp control panel</small></div></div>
+ <div><div class="navlabel">Workspace</div><nav class="nav" id="nav">
+  <button class="active" data-page="overview"><span class="ico">▦</span>Overview</button>
+  <button data-page="moderation"><span class="ico">⚖</span>Moderation</button>
+  <button data-page="automod"><span class="ico">◈</span>Auto-mod</button>
+  <button data-page="welcome"><span class="ico">✦</span>Welcome & Goodbye</button>
+  <button data-page="leveling"><span class="ico">↗</span>Leveling</button>
+  <button data-page="commands"><span class="ico">⌘</span>Commands</button>
+  <button data-page="logs"><span class="ico">≡</span>Logs</button>
+  <button data-page="settings"><span class="ico">⚙</span>Settings</button>
+ </nav></div>
+ <div class="sidefoot">Guardian · WhatsApp moderation<br><span id="groupTotal">Loading groups…</span></div>
+</aside>
 <main>
-<div class="grid">
- <div class="stat"><strong id="totalGroups">—</strong><span>Groups monitored</span></div>
- <div class="stat"><strong id="moderatedCount">—</strong><span>Messages moderated</span></div>
- <div class="stat"><strong id="warningCount">—</strong><span>Active warnings</span></div>
- <div class="stat"><strong id="muteCount">—</strong><span>Active mutes</span></div>
-</div>
-<div id="notice" role="status"></div>
-<div class="layout">
- <section class="panel"><h2>Groups</h2><div id="groups" class="group-list"><div class="empty">Loading groups…</div></div></section>
- <section class="panel">
-  <div class="row"><div><h2 id="groupName">Select a group</h2><div class="sub" id="groupId"></div></div><span id="groupStatus"></span></div>
-  <div id="details" hidden>
-   <div class="section"><h2>Protection settings</h2><div class="settings">
-    <label class="toggle">Guardian enabled <input id="enabled" type="checkbox"></label>
-    <label class="toggle">Anti-spam <input id="antispam" type="checkbox"></label>
-    <label class="toggle">Link filtering <input id="linkFilter" type="checkbox"></label>
-    <label class="toggle">Anti-raid alerts <input id="antiRaid" type="checkbox"></label>
-    <div class="row"><label for="slowmodeSeconds">Soft slowmode (seconds; 0 = off)</label><input id="slowmodeSeconds" type="number" min="0" max="3600" value="0"></div>
-    <div class="row"><label for="warningExpiryDays">Warning expiry (days)</label><input id="warningExpiryDays" type="number" min="1" max="365" value="30"></div>
-    <div class="row"><span>Blocked words</span><span id="wordCount" class="muted"></span></div>
-    <div class="actions"><input id="wordInput" placeholder="Add a blocked word"><button id="addWord">Add word</button></div>
-    <div id="words" class="list"></div>
-    <button id="saveSettings">Save group settings</button>
-   </div></div>
-   <div class="section"><h2>Member moderation</h2><div id="members" class="list"></div></div>
-   <div class="section"><h2>Recent moderation cases</h2><div id="cases" class="list logs"></div></div>
-   <div class="section"><h2>Live moderation activity</h2><div id="logs" class="list logs"></div></div>
+ <div class="topbar">
+  <div class="top-left"><button class="mobile-menu" id="menuBtn" aria-label="Open navigation">☰</button><div class="mobile-brand"><strong>Guardian</strong></div>
+   <div class="switcher"><select id="groupSelect" aria-label="Choose group"><option>Loading groups…</option></select><input class="search" id="groupSearch" placeholder="Search groups…" aria-label="Search groups"></div>
+  </div>
+  <div id="connection" class="connection">Connecting…</div>
+ </div>
+ <div class="pagehead"><div><h1 id="pageTitle">Overview</h1><div class="sub" id="pageSub">Your WhatsApp group protection at a glance.</div></div><span id="groupBadge" class="badge">Select a group</span></div>
+ <section id="page-overview">
+  <div class="cards">
+   <div class="stat"><div class="label">Groups monitored</div><strong id="totalGroups">—</strong><div class="hint">Groups Guardian can see</div></div>
+   <div class="stat"><div class="label">Messages moderated</div><strong id="moderatedCount">—</strong><div class="hint">Recorded moderation cases</div></div>
+   <div class="stat"><div class="label">Active warnings</div><strong id="warningCount">—</strong><div class="hint">Across monitored groups</div></div>
+   <div class="stat"><div class="label">Active mutes</div><strong id="muteCount">—</strong><div class="hint">Currently active soft mutes</div></div>
+  </div>
+  <div class="contentgrid">
+   <section class="card"><div class="cardhead"><h2>Selected group</h2><span id="groupStatus" class="badge">—</span></div><div id="groupSummary" class="empty">Choose a group to view its protection status.</div></section>
+   <section class="card"><h2>Protection snapshot</h2><div id="snapshot" class="list"><div class="skeleton"></div><div class="skeleton"></div></div></section>
   </div>
  </section>
-</div>
+ <section id="page-moderation" class="hidden">
+  <div class="contentgrid"><section class="card"><h2>Member moderation</h2><div class="sub">Members with warning or mute records are shown here.</div><div id="members" class="list section"><div class="skeleton"></div></div></section>
+  <section class="card"><h2>Recent moderation cases</h2><div id="cases" class="list logs"><div class="empty">Select a group to load cases.</div></div></section></div>
+ </section>
+ <section id="page-automod" class="hidden">
+  <section class="card"><h2>Protection modules</h2><div class="sub">These controls use Guardian's existing per-group settings.</div><div id="protectionSettings" class="settings section"></div>
+   <div class="row"><label for="slowmodeSeconds">Soft slowmode (seconds; 0 = off)</label><input id="slowmodeSeconds" type="number" min="0" max="3600" value="0"></div>
+   <div class="row"><label for="warningExpiryDays">Warning expiry (days)</label><input id="warningExpiryDays" type="number" min="1" max="365" value="30"></div>
+   <div class="section"><div class="cardhead"><h2>Blocked words</h2><span id="wordCount" class="muted"></span></div><div class="actions"><input id="wordInput" placeholder="Add a blocked word"><button id="addWord">Add word</button></div><div id="words" class="list section"></div></div>
+  </section>
+ </section>
+ <section id="page-welcome" class="hidden"><section class="card"><h2>Welcome and goodbye</h2><div class="empty">Welcome-message editing is planned for a later stage. Existing group settings and moderation remain unchanged.</div></section></section>
+ <section id="page-leveling" class="hidden"><section class="card"><h2>Leveling</h2><div class="empty">Optional XP and leaderboard features are planned for a later stage.</div></section></section>
+ <section id="page-commands" class="hidden"><section class="card"><h2>Commands</h2><div class="empty">Custom commands and auto-responses are planned for a later stage.</div></section></section>
+ <section id="page-logs" class="hidden"><section class="card"><h2>Live moderation activity</h2><div id="logs" class="list logs"><div class="empty">Select a group to load activity.</div></div></section></section>
+ <section id="page-settings" class="hidden"><section class="card"><h2>Group settings</h2><div class="empty">Use Auto-mod for the currently supported protection settings. Additional settings arrive in later stages.</div></section></section>
 </main>
+</div>
+<div class="sticky" id="saveBar" hidden><span>You have unsaved changes</span><div class="actions"><button id="resetSettings">Reset</button><button class="primary" id="saveSettings">Save changes</button></div></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 <script>
-let data=null,selected=null,words=[];
+let data=null,selected=null,words=[],baseline='';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,options={}){const r=await fetch(url,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!r.ok)throw new Error(await r.text()||('HTTP '+r.status));return r.json();}
-function notice(s,bad=false){$('notice').textContent=s;$('notice').className=bad?'error':'';}
+let toastTimer;function notice(s,bad=false){const t=$('toast');t.textContent=s;t.className='toast'+(bad?' error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.add('hidden'),3500);}
+function current(){return data?.groups?.find(g=>g.jid===selected)||null;}
+function snapshot(){return JSON.stringify({enabled:$('enabled')?.checked,antispam:$('antispam')?.checked,linkFilter:$('linkFilter')?.checked,antiRaid:$('antiRaid')?.checked,slowmodeSeconds:$('slowmodeSeconds')?.value,warningExpiryDays:$('warningExpiryDays')?.value,badWords:words});}
+function dirty(){const changed=Boolean(selected&&baseline&&snapshot()!==baseline);$('saveBar').hidden=!changed;}
+function setSwitches(g){$('protectionSettings').innerHTML=[
+ ['enabled','Guardian enabled',g.enabled],['antispam','Anti-spam',g.antispam],['linkFilter','Link filtering',g.linkFilter],['antiRaid','Anti-raid alerts',g.antiRaid]
+].map(x=>'<label class="toggle">'+x[1]+'<input class="switch" id="'+x[0]+'" type="checkbox" '+(x[2]?'checked':'')+'></label>').join('');
+ ['enabled','antispam','linkFilter','antiRaid'].forEach(id=>$(id).addEventListener('change',dirty));
+}
 function render(){
  if(!data)return;
- $('connection').textContent=data.connected?'WhatsApp connected':'WhatsApp disconnected';
- $('connection').className=data.connected?'status':'error';
- $('totalGroups').textContent=data.groups.length;
- $('moderatedCount').textContent=data.totals?.messagesModerated??data.groups.reduce((n,g)=>n+g.cases.length,0);
- $('warningCount').textContent=data.totals?.activeWarnings??data.groups.reduce((n,g)=>n+g.warningCount,0);
- $('muteCount').textContent=data.totals?.activeMutes??data.groups.reduce((n,g)=>n+g.activeMutes,0);
- $('groups').innerHTML=data.groups.length?data.groups.map(g=>'<button class="group '+(selected===g.jid?'active':'')+'" data-jid="'+esc(g.jid)+'">'+esc(g.name)+'<small>'+(g.enabled?'Protection enabled':'Protection disabled')+' · '+g.warningCount+' warnings</small></button>').join(''):'<div class="empty">No groups found. Connect WhatsApp and add the bot to a group.</div>';
- document.querySelectorAll('[data-jid]').forEach(b=>b.addEventListener('click',()=>choose(b.dataset.jid)));
- if(selected){const g=data.groups.find(x=>x.jid===selected);if(g)showGroup(g);else selected=null;}
+ $('connection').textContent=data.connected?'● WhatsApp connected':'● WhatsApp disconnected';$('connection').className='connection'+(data.connected?'':' off');
+ $('totalGroups').textContent=data.groups.length;$('groupTotal').textContent=data.groups.length+' groups available';
+ $('moderatedCount').textContent=data.totals?.messagesModerated??data.groups.reduce((n,g)=>n+(g.cases?.length||0),0);
+ $('warningCount').textContent=data.totals?.activeWarnings??data.groups.reduce((n,g)=>n+(g.warningCount||0),0);
+ $('muteCount').textContent=data.totals?.activeMutes??data.groups.reduce((n,g)=>n+(g.activeMutes||0),0);
+ const q=$('groupSearch').value.trim().toLowerCase();const filtered=data.groups.filter(g=>(g.name+' '+g.jid).toLowerCase().includes(q));
+ const sel=$('groupSelect'),old=selected;sel.innerHTML=filtered.map(g=>'<option value="'+esc(g.jid)+'">'+esc(g.name)+' · '+esc(g.jid.slice(-6))+(g.enabled?'':' · DISABLED')+'</option>').join('')||'<option value="">No matching groups</option>';
+ if(filtered.some(g=>g.jid===old))sel.value=old;else if(filtered.length){selected=filtered[0].jid;sel.value=selected;}else selected=null;
+ if(selected){const g=current();if(g)showGroup(g);}
 }
 function showGroup(g){
- $('details').hidden=false;$('groupName').textContent=g.name;$('groupId').textContent=g.jid;$('groupStatus').textContent=g.enabled?'ACTIVE':'DISABLED';
- $('enabled').checked=g.enabled;$('antispam').checked=g.antispam;$('linkFilter').checked=g.linkFilter;
- $('antiRaid').checked=g.antiRaid;$('slowmodeSeconds').value=Math.round((g.slowmodeMs||0)/1000);$('warningExpiryDays').value=g.warningExpiryDays||30;
- words=[...g.badWords];renderWords();
- const members=[];
- for(const [jid,count] of Object.entries(g.warnings||{}))members.push({jid,count,mutedUntil:g.mutedUntil?.[jid]||0});
- for(const [jid,until] of Object.entries(g.mutedUntil||{}))if(!members.some(m=>m.jid===jid))members.push({jid,count:0,mutedUntil:until});
- $('members').innerHTML=members.length?members.map(m=>'<div class="item"><div><strong>'+esc(m.jid)+'</strong><br><small>'+m.count+' warning(s) · '+(m.mutedUntil>Date.now()?'Muted until '+new Date(m.mutedUntil).toLocaleString():'Not muted')+'</small></div><div class="actions">'+(m.count?'<button class="secondary" data-clear-warn="'+esc(m.jid)+'">Clear warnings</button>':'')+(m.mutedUntil>Date.now()?'<button class="secondary" data-unmute="'+esc(m.jid)+'">Unmute</button>':'')+'</div></div>').join(''):'<div class="empty">No warning or mute records for this group.</div>';
- document.querySelectorAll('[data-clear-warn]').forEach(b=>b.addEventListener('click',()=>memberAction('clearWarnings',b.dataset.clearWarn)));
- document.querySelectorAll('[data-unmute]').forEach(b=>b.addEventListener('click',()=>memberAction('unmute',b.dataset.unmute)));
- $('cases').innerHTML=(g.cases||[]).length?g.cases.slice().reverse().slice(0,30).map(c=>'<div class="item"><div><strong>Case #'+esc(c.id)+'</strong> · '+esc(c.reason)+'<br><small>'+esc(c.member)+' · '+esc(c.action)+' · '+esc(new Date(c.at).toLocaleString())+'</small></div></div>').join(''):'<div class="empty">No moderation cases yet.</div>';
- $('logs').innerHTML=g.logs.length?g.logs.slice().reverse().map(x=>'<div class="item"><div>'+esc(x.line)+'<br><small>'+esc(new Date(x.at).toLocaleString())+'</small></div></div>').join(''):'<div class="empty">No moderation activity yet.</div>';
+ $('groupBadge').textContent=g.name;$('groupBadge').className='badge'+(g.enabled?'':' red');
+ $('groupStatus').textContent=g.enabled?'PROTECTED':'PROTECTION DISABLED';$('groupStatus').className='badge'+(g.enabled?'':' red');
+ $('groupSummary').className='list';$('groupSummary').innerHTML='<div class="row"><span class="muted">Group name</span><strong>'+esc(g.name)+'</strong></div><div class="row"><span class="muted">Group ID</span><small>'+esc(g.jid)+'</small></div><div class="row"><span class="muted">Protection</span><span class="badge '+(g.enabled?'':'red')+'">'+(g.enabled?'Enabled':'Disabled')+'</span></div><div class="row"><span class="muted">Warnings</span><strong>'+Number(g.warningCount||0)+'</strong></div><div class="row"><span class="muted">Active mutes</span><strong>'+Number(g.activeMutes||0)+'</strong></div>';
+ $('snapshot').innerHTML=[['Anti-spam',g.antispam],['Link filtering',g.linkFilter],['Anti-raid alerts',g.antiRaid],['Soft slowmode',(g.slowmodeMs||0)>0]].map(x=>'<div class="row"><span>'+x[0]+'</span><span class="badge '+(x[1]?'':'red')+'">'+(x[1]?'ON':'OFF')+'</span></div>').join('');
+ setSwitches(g);$('slowmodeSeconds').value=Math.round((g.slowmodeMs||0)/1000);$('warningExpiryDays').value=g.warningExpiryDays||30;words=[...(g.badWords||[])];renderWords();
+ ['slowmodeSeconds','warningExpiryDays'].forEach(id=>$(id).oninput=dirty);
+ const members=[];for(const [jid,count] of Object.entries(g.warnings||{}))members.push({jid,count,mutedUntil:g.mutedUntil?.[jid]||0});for(const [jid,until] of Object.entries(g.mutedUntil||{}))if(!members.some(m=>m.jid===jid))members.push({jid,count:0,mutedUntil:until});
+ $('members').innerHTML=members.length?members.map(m=>'<div class="item"><div><strong>'+esc(m.jid.split('@')[0])+'</strong><small>'+m.count+' warning(s) · '+(m.mutedUntil>Date.now()?'Muted until '+new Date(m.mutedUntil).toLocaleString():'Not muted')+'</small></div><div class="actions">'+(m.count?'<button data-clear-warn="'+esc(m.jid)+'">Clear warnings</button>':'')+(m.mutedUntil>Date.now()?'<button data-unmute="'+esc(m.jid)+'">Unmute</button>':'')+'</div></div>').join(''):'<div class="empty">No warning or mute records for this group yet.</div>';
+ document.querySelectorAll('[data-clear-warn]').forEach(b=>b.onclick=()=>memberAction('clearWarnings',b.dataset.clearWarn));document.querySelectorAll('[data-unmute]').forEach(b=>b.onclick=()=>memberAction('unmute',b.dataset.unmute));
+ $('cases').innerHTML=(g.cases||[]).length?g.cases.slice().reverse().slice(0,40).map(c=>'<div class="item"><div><strong>Case #'+esc(c.id)+'</strong> · '+esc(c.reason)+'<small>'+esc(c.member)+' · '+esc(c.action)+' · '+esc(new Date(c.at).toLocaleString())+'</small></div></div>').join(''):'<div class="empty">No moderation cases recorded yet.</div>';
+ $('logs').innerHTML=(g.logs||[]).length?g.logs.slice().reverse().map(x=>'<div class="item"><div>'+esc(x.line)+'<small>'+esc(new Date(x.at).toLocaleString())+'</small></div></div>').join(''):'<div class="empty">No activity recorded yet.</div>';
+ baseline=snapshot();$('saveBar').hidden=true;
 }
-function renderWords(){$('wordCount').textContent=words.length+' words';$('words').innerHTML=words.length?words.map((w,i)=>'<div class="item"><span>'+esc(w)+'</span><button class="danger" data-remove-word="'+i+'">Remove</button></div>').join(''):'<div class="empty">No blocked words configured.</div>';document.querySelectorAll('[data-remove-word]').forEach(b=>b.addEventListener('click',()=>{words.splice(Number(b.dataset.removeWord),1);renderWords();}));}
-function choose(jid){selected=jid;render();}
+function renderWords(){$('wordCount').textContent=words.length+' configured';$('words').innerHTML=words.length?words.map((w,i)=>'<div class="item"><span>'+esc(w)+'</span><button class="danger" data-remove-word="'+i+'">Remove</button></div>').join(''):'<div class="empty">No blocked words configured. Add a word above to create your first rule.</div>';document.querySelectorAll('[data-remove-word]').forEach(b=>b.onclick=()=>{words.splice(Number(b.dataset.removeWord),1);renderWords();dirty();});}
 async function memberAction(action,member){try{await api('/api/action',{method:'POST',body:JSON.stringify({group:selected,action,member})});notice('Member settings updated.');await refresh();}catch(e){notice(e.message,true);}}
 async function refresh(){try{data=await api('/api/dashboard');render();}catch(e){notice('Dashboard error: '+e.message,true);}}
-$('addWord').addEventListener('click',()=>{const w=$('wordInput').value.trim().toLowerCase();if(w&&!words.includes(w)){words.push(w);$('wordInput').value='';renderWords();}});
-$('saveSettings').addEventListener('click',async()=>{try{await api('/api/group-settings',{method:'POST',body:JSON.stringify({group:selected,enabled:$('enabled').checked,antispam:$('antispam').checked,linkFilter:$('linkFilter').checked,badWords:words,antiRaid:$('antiRaid').checked,slowmodeSeconds:Number($('slowmodeSeconds').value),warningExpiryDays:Number($('warningExpiryDays').value)})});notice('Settings saved.');await refresh();}catch(e){notice(e.message,true);}});
-refresh();setInterval(refresh,15000);
+async function save(){try{await api('/api/group-settings',{method:'POST',body:JSON.stringify({group:selected,enabled:$('enabled').checked,antispam:$('antispam').checked,linkFilter:$('linkFilter').checked,badWords:words,antiRaid:$('antiRaid').checked,slowmodeSeconds:Number($('slowmodeSeconds').value),warningExpiryDays:Number($('warningExpiryDays').value)})});notice('Group settings saved.');await refresh();}catch(e){notice(e.message,true);}}
+function page(name){const labels={overview:['Overview','Your WhatsApp group protection at a glance.'],moderation:['Moderation','Review warnings, mutes and recent cases.'],automod:['Auto-mod','Configure the protection modules available today.'],welcome:['Welcome and Goodbye','New-member messages and departure settings.'],leveling:['Leveling','Optional activity rewards and leaderboards.'],commands:['Commands','Custom commands and automatic replies.'],logs:['Logs','Review recent Guardian activity.'],settings:['Settings','Group-level configuration and preferences.']};Object.keys(labels).forEach(k=>$('page-'+k).classList.toggle('hidden',k!==name));document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===name));$('pageTitle').textContent=labels[name][0];$('pageSub').textContent=labels[name][1];$('sidebar').classList.remove('open');}
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>page(b.dataset.page));
+$('groupSelect').onchange=e=>{selected=e.target.value;if(current())showGroup(current());};$('groupSearch').oninput=render;
+$('addWord').onclick=()=>{const w=$('wordInput').value.trim().toLowerCase();if(w&&!words.includes(w)){words.push(w);$('wordInput').value='';renderWords();dirty();}};
+$('saveSettings').onclick=save;$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
+$('menuBtn').onclick=()=>$('sidebar').classList.toggle('open');
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('groupSearch').focus();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!$('saveBar').hidden)save();}});
+refresh();setInterval(refresh,20000);
 </script>
 </body></html>
