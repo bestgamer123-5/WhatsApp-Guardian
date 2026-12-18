@@ -774,9 +774,9 @@ async function start() {
         } else if (cmd === "stats") {
           const warnings=Object.values(s.warnings??{}).reduce((n,v)=>n+Number(v||0),0);const mutes=Object.values(s.mutedUntil??{}).filter(v=>v>now).length;
           await safeSendMessage(group,{text:`Group stats\nCases: ${(s.cases??[]).length}\nWarnings: ${warnings}\nActive soft-mutes: ${mutes}\nTrusted members: ${(s.trusted??[]).length}`},{quoted:msg});
-        } else if (cmd === "punishment" && [1,2,3,5].includes(Number(args[0])) && /^(warn|mute\\d+m)$/i.test(args[1]||"")) {
+        } else if (cmd === "punishment" && [1,2,3,5].includes(Number(args[0])) && /^(warn|mute\d+m)$/i.test(args[1]||"")) {
           const action=args[1].toLowerCase();
-          const minutes=Number(action.match(/mute(\\d+)m/)?.[1]||0);
+          const minutes=Number(action.match(/mute(\d+)m/)?.[1]||0);
           if(minutes>10080) await safeSendMessage(group,{text:"Maximum configured soft-mute is 7 days."},{quoted:msg});
           else {s.customPunishments??={};s.customPunishments[Number(args[0])]=action;saveDb();await safeSendMessage(group,{text:`Penalty after ${args[0]} warning(s) set to ${action}.`},{quoted:msg});}
         } else if (cmd === "clearwarnings") {
@@ -979,7 +979,7 @@ async function start() {
           s.warningEvents??={};s.warningEvents[sender]??=[];s.warningEvents[sender].push({at:now,reason});
           const warningCount=expireWarnings(s,sender,now);let penalty="warn";
           const threshold=[5,3,2,1].find(n=>warningCount>=n);if(threshold)penalty=s.customPunishments?.[threshold]??"warn";
-          if(penalty.startsWith("mute")){const mins=Number(penalty.match(/(\\d+)/)?.[1]||5);s.mutedUntil[sender]=now+mins*60000;}
+          if(penalty.startsWith("mute")){const mins=Number(penalty.match(/(\d+)/)?.[1]||5);s.mutedUntil[sender]=now+mins*60000;}
           const caseEntry=addCase(group,sender,reason,penalty);
           for(const admin of s.notifyAdmins??[]) await safeSendMessage(admin,{text:`Guardian alert for ${group}: ${sender} — ${reason}; warning ${warningCount}; case #${caseEntry.id}; action ${penalty}.`});
           await safeSendMessage(group,{text:`⚠️ @${sender.split("@")[0]}: message removed (${reason}). Warning ${warningCount}. Case #${caseEntry.id}. ${penalty==="warn"?"":"Penalty: "+penalty+"."}`,mentions:[sender]});
