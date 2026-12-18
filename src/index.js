@@ -36,9 +36,29 @@ try {
   const savedGemini = JSON.parse(fs.readFileSync(GEMINI_KEY_FILE, "utf8"));
   if (typeof savedGemini.key === "string" && savedGemini.key.trim()) GEMINI_API_KEY = savedGemini.key.trim();
 } catch {}
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const FREE_GEMINI_MODELS = new Set(["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite"]);
+const GEMINI_MODEL = FREE_GEMINI_MODELS.has(process.env.GEMINI_MODEL) ? process.env.GEMINI_MODEL : "gemini-3.5-flash-lite";
+let geminiLastError = "";
+let geminiLastSuccessAt = null;
+let geminiQueue = Promise.resolve();
+let geminiQueueDepth = 0;
+let geminiLastRequestAt = 0;
 const aiGroupContext = new Map();
-const aiLastRequestAt = new Map();
+function queueGeminiRequest(task) {
+  if (geminiQueueDepth >= 12) {
+    geminiLastError = "Gemini queue is busy; this message was not analysed. Reduce message volume or wait for the queue to clear.";
+    return Promise.resolve(null);
+  }
+  geminiQueueDepth++;
+  const job = geminiQueue.then(async () => {
+    const wait = Math.max(0, 4000 - (Date.now() - geminiLastRequestAt));
+    if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+    geminiLastRequestAt = Date.now();
+    return task();
+  });
+  geminiQueue = job.catch(() => null);
+  return job.finally(() => { geminiQueueDepth = Math.max(0, geminiQueueDepth - 1); });
+}
 function rememberDashboardName(jid, name) {
   const key = normalize(jid);
   const label = String(name || "").trim();
@@ -94,7 +114,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
     const isPublicDashboardRoute =
       req.url === "/dashboard" || req.url === "/dashboard/" ||
       req.url === "/api/dashboard" ||
-      req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases" || req.url === "/api/gemini-key";
+      req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases" || req.url === "/api/gemini-key" || req.url === "/api/gemini-test";
     if (!isPublicDashboardRoute) {
       if (!username || !password) {
         res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
@@ -176,10 +196,10 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         activeWarnings: groups.reduce((n,g)=>n+g.warningCount,0),
         activeMutes: groups.reduce((n,g)=>n+g.activeMutes,0)
       };
-      res.end(JSON.stringify({ connected:whatsappConnected,groups,totals,geminiConfigured:Boolean(GEMINI_API_KEY),geminiModel:GEMINI_MODEL }));
+      res.end(JSON.stringify({ connected:whatsappConnected,groups,totals,geminiConfigured:Boolean(GEMINI_API_KEY),geminiModel:GEMINI_MODEL,geminiLastError,geminiLastSuccessAt,geminiQueueDepth }));
       return;
     }
-    if ((req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases" || req.url === "/api/gemini-key") && req.method === "POST") {
+    if ((req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases" || req.url === "/api/gemini-key" || req.url === "/api/gemini-test") && req.method === "POST") {
       try {
         let originHost = "";
         try { originHost = req.headers.origin ? new URL(req.headers.origin).host : ""; }
@@ -197,12 +217,34 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           chunks.push(chunk);
         }
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (req.url === "/api/gemini-test") {
+          if (!GEMINI_API_KEY) throw new Error("Save a Gemini API key first.");
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`, {
+            method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+            body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with exactly: Guardian Gemini connection OK" }] }], generationConfig: { maxOutputTokens: 24 } }),
+            signal: AbortSignal.timeout(12000)
+          });
+          if (!response.ok) {
+            const detail = (await response.text()).slice(0, 500);
+            geminiLastError = `HTTP ${response.status}: ${detail}`;
+            throw new Error(geminiLastError);
+          }
+          const payload = await response.json();
+          const answer = payload?.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("").trim() || "";
+          if (!answer) throw new Error("Gemini returned no text. Check the API key and model access.");
+          geminiLastError = "";
+          geminiLastSuccessAt = new Date().toISOString();
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: true, model: GEMINI_MODEL, answer, lastSuccessAt: geminiLastSuccessAt }));
+          return;
+        }
         if (req.url === "/api/gemini-key") {
           const key = typeof body.key === "string" ? body.key.trim() : "";
           if (!key || key.length < 20 || key.length > 512 || /\s/.test(key)) throw new Error("Enter a valid Gemini API key.");
           fs.writeFileSync(GEMINI_KEY_FILE, JSON.stringify({ key }), { encoding: "utf8", mode: 0o600 });
           fs.chmodSync(GEMINI_KEY_FILE, 0o600);
           GEMINI_API_KEY = key;
+          geminiLastError = "";
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true }));
           return;
@@ -456,9 +498,6 @@ function log(group, line) {
 }
 async function analyzeGeminiMessage(group, sender, body, state) {
   if (!GEMINI_API_KEY || !state.aiModerationEnabled || !body) return null;
-  const now = Date.now();
-  if (now - (aiLastRequestAt.get(group) || 0) < 1100) return null;
-  aiLastRequestAt.set(group, now);
   const history = aiGroupContext.get(group) || [];
   const context = history.slice(-4).join("\n").slice(-1800);
   history.push(String(body).slice(0, 600));
@@ -476,15 +515,18 @@ async function analyzeGeminiMessage(group, sender, body, state) {
     "Newest message:", String(body).slice(0, 1200)
   ].join("\n");
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`, {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:256}}),
-      signal:AbortSignal.timeout(9000)
-    });
-    if (!response.ok) throw new Error(`Gemini API HTTP ${response.status}: ${(await response.text()).slice(0,240)}`);
+    return await queueGeminiRequest(async () => {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`, {
+        method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":GEMINI_API_KEY},
+        body:JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:256}}),
+        signal:AbortSignal.timeout(12000)
+      });
+    if (!response.ok) { const detail=(await response.text()).slice(0,400); geminiLastError=`HTTP ${response.status}: ${detail}`; throw new Error(geminiLastError); }
     const payload=await response.json();
     const raw=payload?.candidates?.[0]?.content?.parts?.map(part=>part.text||"").join("")||"";
     const result=JSON.parse(raw);
+    geminiLastError = "";
+    geminiLastSuccessAt = new Date().toISOString();
     const allowed=new Set(["clean","harassment","hate_speech","threat","sexual_harassment","spam","other"]);
     const category=allowed.has(result.category)?result.category:"other";
     const confidence=Math.max(0,Math.min(1,Number(result.confidence)||0));
@@ -502,7 +544,8 @@ async function analyzeGeminiMessage(group, sender, body, state) {
     state.aiPhraseSuggestions=state.aiPhraseSuggestions.slice(-30);
     saveDb();
     return{violation:true,category,confidence,reason:String(result.reason||"Potential group-rule violation").slice(0,180)};
-  }catch(error){console.warn(`[Gemini moderation] ${group}: ${error.message}`);return null;}
+    });
+  }catch(error){geminiLastError=String(error.message||error).slice(0,500);console.warn(`[Gemini moderation] ${group}: ${geminiLastError}`);return null;}
 }
 
 function parseDuration(value) {
