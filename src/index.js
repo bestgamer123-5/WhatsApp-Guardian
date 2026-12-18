@@ -397,25 +397,43 @@ async function start() {
   });
   dashboardSocket = sock;
   const rateLimitNotices = new Map();
-  const safeSendMessage = async (...args) => {
-    try {
-      return await sock.sendMessage(...args);
-    } catch (error) {
-      const group = typeof args[0] === "string" ? args[0] : "unknown";
-      const isRateLimit = error?.data === 429 ||
-        error?.output?.statusCode === 429 ||
-        String(error?.message ?? "").toLowerCase().includes("rate-overlimit");
-      if (isRateLimit) {
-        const now = Date.now();
-        if (now - (rateLimitNotices.get(group) ?? 0) > 10000) {
-          console.warn(`[WhatsApp rate limit] Sending in ${group} was throttled by WhatsApp; the bot will continue running.`);
-          rateLimitNotices.set(group, now);
+  // Serialize outbound traffic. Bursts from moderation, polls and admin alerts
+  // can otherwise trigger WhatsApp's rate-overlimit response.
+  let sendQueue = Promise.resolve();
+  let lastSendAt = 0;
+  let rateLimitUntil = 0;
+  const safeSendMessage = (...args) => {
+    const group = typeof args[0] === "string" ? args[0] : "unknown";
+    const task = sendQueue.then(async () => {
+      const waitMs = Math.max(0, lastSendAt + 1000 - Date.now(), rateLimitUntil - Date.now());
+      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+      lastSendAt = Date.now();
+      try {
+        return await sock.sendMessage(...args);
+      } catch (error) {
+        const isRateLimit = error?.data === 429 ||
+          error?.output?.statusCode === 429 ||
+          error?.output?.payload?.statusCode === 429 ||
+          String(error?.message ?? "").toLowerCase().includes("rate-overlimit");
+        if (isRateLimit) {
+          const now = Date.now();
+          rateLimitUntil = Math.max(rateLimitUntil, now + 60000);
+          if (now - (rateLimitNotices.get(group) ?? 0) > 10000) {
+            console.warn(`[WhatsApp rate limit] Outbound messages paused for 60 seconds after a 429 in ${group}; the bot will continue running.`);
+            rateLimitNotices.set(group, now);
+          }
+        } else {
+          console.error(`[WhatsApp send failed] ${group}:`, error?.stack ?? error?.message ?? error);
         }
-      } else {
-        console.error(`[WhatsApp send failed] ${group}:`, error?.message ?? error);
+        return null;
       }
+    });
+    // Keep the queue fulfilled even if an unexpected error escapes the task.
+    sendQueue = task.catch(error => {
+      console.error("[WhatsApp send queue] Unexpected send failure:", error?.stack ?? error);
       return null;
-    }
+    });
+    return sendQueue;
   };
 
 
