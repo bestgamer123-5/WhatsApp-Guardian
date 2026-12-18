@@ -341,10 +341,11 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
 const defaultGroup = () => ({
   antispam:true, linkFilter:true, badWords:[], warnings:{}, warningEvents:{}, mutedUntil:{}, recent:{}, logs:[], cases:[], trusted:[],
   lockUntil:0, slowmodeMs:0, customPunishments:{1:"warn",2:"mute5m",3:"mute15m",5:"mute1h"}, warningExpiryDays:30,
-  raid:{enabled:true,joinWindowMs:60000,joinThreshold:8}, schedule:{enabled:false,start:"22:00",end:"07:00",timezone:"UTC"},
+  raid:{enabled:true,joinWindowMs:60000,joinThreshold:8,autoLockdown:false,lockDurationMs:900000}, schedule:{enabled:false,start:"22:00",end:"07:00",timezone:"UTC"},
   adminPermissions:{}, notifyAdmins:[], reportFrequency:"off", lastReportAt:0,
   aiModerationEnabled:false, aiAutoRemove:false, aiConfidence:0.90, aiPhraseSuggestions:[], aiReviews:[],
   dryRun:false, warningMuteAt:0, warningMuteDurationMs:300000, warningKickAt:0, rulesText:"Please follow the group rules and respect other members.",
+  linkAllowlist:[], blockInviteLinks:false, scamDomains:[], maxMentions:8, maxForwards:0, reports:[], appeals:[],
   stickerScanEnabled:false, stickerScanThreshold:0.95, scamClassifierEnabled:false, imageOcrEnabled:false, welcomeEnabled:false, verificationEnabled:false, recurringAnnouncements:[]
 });
 
@@ -512,6 +513,8 @@ function parseDuration(value) {
   return ms > 0 && ms <= 7 * 86400000 ? ms : null;
 }
 const normalize = jid => jidNormalizedUser(jid ?? "");
+const normalizeModerationText = value => String(value ?? "").normalize("NFKD").toLowerCase().replace(/[\\u0300-\\u036f]/g,"").replace(/[а-я]/g,c=>({а:"a",в:"b",с:"c",е:"e",н:"h",і:"i",ј:"j",к:"k",м:"m",о:"o",р:"p",ѕ:"s",т:"t",у:"y",х:"x"}[c]||c)).replace(/[0]/g,"o").replace(/[1!|]/g,"i").replace(/[3]/g,"e").replace(/[4@]/g,"a").replace(/[5$]/g,"s").replace(/[7]/g,"t").replace(/[._\\-\\s]+/g,"").replace(/[^a-z0-9]/g,"");
+const extractDomains = value => [...String(value ?? "").matchAll(/(?:https?:\\/\\/)?(?:www\\.)?([a-z0-9.-]+\\.[a-z]{2,})(?:[/:?#][^\\s]*)?/gi)].map(m=>m[1].toLowerCase().replace(/^www\\./,""));
 const isGroup = jid => jid?.endsWith("@g.us");
 const unwrapMessage = message => {
   let current = message ?? {};
@@ -594,7 +597,8 @@ async function start() {
   const safeSendMessage = (...args) => {
     const group = typeof args[0] === "string" ? args[0] : "unknown";
     const task = sendQueue.then(async () => {
-      const waitMs = Math.max(0, lastSendAt + 1000 - Date.now(), rateLimitUntil - Date.now());
+      const jitterMs = 50 + Math.floor(Math.random() * 201);
+      const waitMs = Math.max(0, lastSendAt + 1000 + jitterMs - Date.now(), rateLimitUntil - Date.now());
       if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
       lastSendAt = Date.now();
       try {
@@ -802,7 +806,7 @@ async function start() {
       if(update.action==="add"||update.action==="invite"){
         log(group,`Member joined: ${member}`);
         if(st.raid?.enabled){const now=Date.now();const recent=(joinWindows.get(group)??[]).filter(t=>now-t<(st.raid.joinWindowMs||60000));recent.push(now);joinWindows.set(group,recent);
-          if(recent.length>=(st.raid.joinThreshold||8)){log(group,`Anti-raid alert: ${recent.length} joins in detection window; no automatic punishment applied.`);for(const admin of st.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian anti-raid alert: ${recent.length} members joined group ${group} within one minute. Please review.`});}
+          if(recent.length>=(st.raid.joinThreshold||8)){log(group,`Anti-raid alert: ${recent.length} joins in detection window.`);if(st.raid.autoLockdown){st.lockUntil=Date.now()+Number(st.raid.lockDurationMs||900000);log(group,"Anti-raid automatic soft-lock enabled.");}saveDb();for(const admin of st.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian anti-raid alert: ${recent.length} members joined group ${group} within one minute.${st.raid.autoLockdown?" Automatic soft-lock enabled.":" Please review."}`});}
         }
       }else if(update.action==="remove"||update.action==="leave")log(group,`Member left: ${member}`);
     }
@@ -1036,7 +1040,15 @@ async function start() {
           const item=(s.cases??[]).find(c=>c.id===Number(args[0]));
           await safeSendMessage(group,{text:item?`Case #${item.id}\nMember: ${item.member}\nDate: ${item.at}\nReason: ${item.reason}\nAction: ${item.action}`:"Case not found."},{quoted:msg});
         } else if (cmd === "appeal") {
-          await safeSendMessage(group,{text:"To appeal, contact a group admin privately and include the case number. Ask an admin to check !case."},{quoted:msg});
+          const caseId=Number(args[0]);const note=args.slice(1).join(" ").slice(0,500);
+          if(!Number.isInteger(caseId)||caseId<1||!note) await safeSendMessage(group,{text:"Usage: !appeal CASE_NUMBER <reason>"},{quoted:msg});
+          else {s.appeals??=[];s.appeals.push({caseId,member:sender,reason:note,at:Date.now(),status:"pending"});s.appeals=s.appeals.slice(-100);saveDb();for(const admin of s.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian appeal in ${group}: case #${caseId}, member ${sender}. Reason: ${note}`});await safeSendMessage(group,{text:"Your appeal has been submitted to the configured moderators."},{quoted:msg});}
+        } else if (cmd === "report") {
+          const note=args.join(" ").slice(0,500);
+          if(!note) await safeSendMessage(group,{text:"Usage: !report <what happened>"},{quoted:msg});
+          else {s.reports??=[];s.reports.push({member:sender,reason:note,at:Date.now(),status:"open"});s.reports=s.reports.slice(-100);saveDb();for(const admin of s.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian member report in ${group}: ${sender}: ${note}`});await safeSendMessage(group,{text:"Your report has been sent to the configured moderators."},{quoted:msg});}
+        } else if (cmd === "status") {
+          await safeSendMessage(group,{text:`Guardian status: ${whatsappConnected?"CONNECTED":"DISCONNECTED"}\nGroup protection: ${s.enabled===false?"OFF":"ON"}\nDry-run: ${s.dryRun?"ON":"OFF"}\nSoft-lock: ${s.lockUntil>now?"ACTIVE":"OFF"}\nAnti-raid: ${s.raid?.enabled?"ON":"OFF"}\nRaid auto-lockdown: ${s.raid?.autoLockdown?"ON":"OFF"}\nSQLite persistence: active`},{quoted:msg});
         } else if (cmd === "settings") {
           await safeSendMessage(group,{text:`Guardian: ${s.enabled===false?"OFF":"ON"}\nAnti-spam: ${s.antispam?"ON":"OFF"}\nLinks: ${s.linkFilter?"ON":"OFF"}\nSlowmode: ${s.slowmodeMs?s.slowmodeMs/1000+"s":"OFF"}\nLock: ${s.lockUntil>now?"ACTIVE":"OFF"}\nWarning expiry: ${s.warningExpiryDays} days\nTrusted members: ${(s.trusted??[]).length}\nAnti-raid: ${s.raid?.enabled?"ON":"OFF"}`},{quoted:msg});
         } else if (cmd === "set") {
@@ -1049,6 +1061,10 @@ async function start() {
           else if(key==="stickers"&&["on","off"].includes(onOff)){s.stickerScanEnabled=onOff==="on";saveDb();await safeSendMessage(group,{text:`Sticker scanning ${onOff}.`},{quoted:msg});}
           else if(key==="scamclassifier"&&["on","off"].includes(onOff)){s.scamClassifierEnabled=onOff==="on";saveDb();await safeSendMessage(group,{text:`AI scam classifier ${onOff}.`},{quoted:msg});}
           else if(key==="ocr"&&["on","off"].includes(onOff)){s.imageOcrEnabled=onOff==="on";saveDb();await safeSendMessage(group,{text:`Image OCR ${onOff}.`},{quoted:msg});}
+          else if(key==="raidlockdown"&&["on","off"].includes(onOff)){s.raid.autoLockdown=onOff==="on";saveDb();await safeSendMessage(group,{text:`Raid auto-lockdown ${onOff}.`},{quoted:msg});}
+          else if(key==="inviteblock"&&["on","off"].includes(onOff)){s.blockInviteLinks=onOff==="on";saveDb();await safeSendMessage(group,{text:`WhatsApp invite-link blocking ${onOff}.`},{quoted:msg});}
+          else if(key==="allowdomain"&&value){const domain=value.toLowerCase().replace(/^https?:\\/\\//,"").replace(/^www\\./,"").split(/[/:?#]/)[0];if(!/^[a-z0-9.-]+\\.[a-z]{2,}$/.test(domain))throw new Error("Enter a valid domain.");s.linkAllowlist??=[];if(!s.linkAllowlist.includes(domain))s.linkAllowlist.push(domain);saveDb();await safeSendMessage(group,{text:`Allowed domain: ${domain}`},{quoted:msg});}
+          else if(key==="removeallowdomain"&&value){const domain=value.toLowerCase().replace(/^www\\./,"");s.linkAllowlist=(s.linkAllowlist??[]).filter(x=>x!==domain);saveDb();await safeSendMessage(group,{text:`Removed allowed domain: ${domain}`},{quoted:msg});}
           else await safeSendMessage(group,{text:"Usage: !set dryRun on|off, warningMute 0–20, warningKick 0–20, warningExpiry 1–365, rules <text>, stickers on|off, scamClassifier on|off, or ocr on|off."},{quoted:msg});
         } else if (cmd === "rules") {
           await safeSendMessage(group,{text:s.rulesText||"No group rules have been configured."},{quoted:msg});
@@ -1227,14 +1243,22 @@ async function start() {
           log(group,`Gemini flagged a possible ${aiResult.category} violation for moderator review (${Math.round(aiResult.confidence*100)}% confidence).`);
         }
       }
-      if (!reason && s.linkFilter && /https?:\/\/|www\.|chat\.whatsapp\.com\//i.test(body)) reason = "link filter";
-      else if(!reason && s.badWords.some(word=>word&&lower.includes(word))) reason="blocked word";
+      if (!reason && s.linkFilter) {
+        const domains=extractDomains(body);
+        const allowed=new Set((s.linkAllowlist??[]).map(x=>String(x).toLowerCase().replace(/^www\\./,"")));
+        if(s.blockInviteLinks&&/chat\\.whatsapp\\.com\\//i.test(body)) reason="WhatsApp invite link";
+        else if(domains.some(domain=>(s.scamDomains??[]).includes(domain))) reason="scam domain";
+        else if(domains.some(domain=>!allowed.has(domain))) reason="link filter";
+      }
+      const normalizedBody=normalizeModerationText(body);
+      if(!reason && s.badWords.some(word=>{const needle=normalizeModerationText(word);return needle&&normalizedBody.includes(needle);})) reason="blocked word";
       if(!reason && s.antispam){
         const entries=(s.recent[sender]??[]).filter(x=>now-x.at<10000);entries.push({at:now,body:lower});s.recent[sender]=entries.slice(-12);
         const mentions=mentionList(msg).length;
         if(entries.length>=6)reason="message flood";
         else if(body.length>0&&entries.filter(x=>x.body===lower).length>=3)reason="repeated message";
-        else if(mentions>=8)reason="excessive mentions";
+        else if(mentions>=Math.max(1,Number(s.maxMentions||8)))reason="excessive mentions";
+        else if(Number(s.maxForwards||0)>0&&Number(messageContent?.extendedTextMessage?.contextInfo?.forwardingScore||messageContent?.imageMessage?.contextInfo?.forwardingScore||messageContent?.videoMessage?.contextInfo?.forwardingScore||0)>=s.maxForwards)reason="forward limit";
       }
 
       if (s.schedule?.enabled && !inSchedule(s)) { saveDb(); continue; }
