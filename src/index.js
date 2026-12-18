@@ -645,7 +645,23 @@ async function start() {
 
       const sender = msg.key.fromMe ? normalize(sock.user?.id) : senderOf(msg);
       const body = textOf(msg).trim();
-      console.log(`[message] group=${group} fromMe=${Boolean(msg.key.fromMe)} sender=${sender} body=${JSON.stringify(body)}`);
+      const messageContent = unwrapMessage(msg.message);
+      const detectedType = Object.keys(messageContent).find(key => /pollCreation|pollUpdate|reactionMessage|contactMessage|locationMessage|liveLocationMessage|buttonsResponseMessage|listResponseMessage|templateButtonReplyMessage|^(image|video|audio|document|sticker)Message$/.test(key));
+      const messageType = body ? (detectedType?.replace("Message", "") ?? "text") : (detectedType?.replace(/Message$/, "") ?? "other");
+      let groupLabel = group;
+      let senderLabel = msg.key.fromMe ? (sock.user?.name || "This account") : (msg.pushName || "");
+      try {
+        const metadata = await sock.groupMetadata(group);
+        groupLabel = metadata.subject || groupLabel;
+        if (!senderLabel && !msg.key.fromMe) {
+          const participant = (metadata.participants ?? []).find(p => [p.id, p.lid, p.phoneNumber].filter(Boolean).some(id => normalize(id) === sender));
+          senderLabel = participant?.notify || participant?.name || participant?.verifiedName || "";
+        }
+      } catch {}
+      const senderNumber = sender.split("@")[0].split(":")[0];
+      if (!senderLabel) senderLabel = `+${senderNumber}`;
+      const readableBody = body || (messageType === "pollCreation" ? "[Poll created]" : messageType === "pollUpdate" ? "[Poll vote]" : `[${messageType}]`);
+      console.log(`[message] group="${groupLabel}" sender="${senderLabel}" number=+${senderNumber} type=${messageType} body=${JSON.stringify(readableBody)}`);
       const now = Date.now();
       const pendingSelection = pendingGoneSelections.get(sender);
       if (/^\d+$/.test(body) && pendingSelection) {
