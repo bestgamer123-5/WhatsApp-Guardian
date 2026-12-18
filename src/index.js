@@ -513,8 +513,12 @@ function parseDuration(value) {
   return ms > 0 && ms <= 7 * 86400000 ? ms : null;
 }
 const normalize = jid => jidNormalizedUser(jid ?? "");
-const normalizeModerationText = value => String(value ?? "").normalize("NFKD").toLowerCase().replace(/[\\u0300-\\u036f]/g,"").replace(/[а-я]/g,c=>({а:"a",в:"b",с:"c",е:"e",н:"h",і:"i",ј:"j",к:"k",м:"m",о:"o",р:"p",ѕ:"s",т:"t",у:"y",х:"x"}[c]||c)).replace(/[0]/g,"o").replace(/[1!|]/g,"i").replace(/[3]/g,"e").replace(/[4@]/g,"a").replace(/[5$]/g,"s").replace(/[7]/g,"t").replace(/[._\\-\\s]+/g,"").replace(/[^a-z0-9]/g,"");
-const extractDomains = value => [...String(value ?? "").matchAll(/(?:https?:\\/\\/)?(?:www\\.)?([a-z0-9.-]+\\.[a-z]{2,})(?:[/:?#][^\\s]*)?/gi)].map(m=>m[1].toLowerCase().replace(/^www\\./,""));
+const normalizeModerationText = value => String(value ?? "").normalize("NFKD").toLowerCase()
+  .replace(/[\u0300-\u036f]/g, "")
+  .replace(/[а-я]/g, c => ({а:"a",в:"b",с:"c",е:"e",н:"h",і:"i",ј:"j",к:"k",м:"m",о:"o",р:"p",ѕ:"s",т:"t",у:"y",х:"x"}[c] || c))
+  .replace(/[0]/g,"o").replace(/[1!|]/g,"i").replace(/[3]/g,"e").replace(/[4@]/g,"a").replace(/[5$]/g,"s").replace(/[7]/g,"t")
+  .replace(/[._\-\s]+/g,"").replace(/[^a-z0-9]/g,"");
+const extractDomains = value => [...String(value ?? "").matchAll(/(?:https?:\/\/)?(?:www\.)?([a-z0-9.-]+\.[a-z]{2,})(?:[/:?#][^\s]*)?/gi)].map(m=>m[1].toLowerCase().replace(/^www\./,""));
 const isGroup = jid => jid?.endsWith("@g.us");
 const unwrapMessage = message => {
   let current = message ?? {};
