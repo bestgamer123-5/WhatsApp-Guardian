@@ -59,7 +59,7 @@ main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;al
  <section id="page-automod" class="hidden">
   <section class="card">
    <div class="cardhead"><h2>AI provider and moderation</h2><span id="aiProviderStatus" class="badge">Not configured</span></div>
-   <p class="sub">Choose Gemini or OpenRouter, then enter the exact model ID supported by that provider. For OpenRouter, use <code>openrouter/free</code> or a specific model ID listed in OpenRouter. Guardian sends message text and short temporary context to the selected provider; avoid sending sensitive personal information.</p>
+   <p class="sub">Choose Gemini or OpenRouter, then enter the exact model ID supported by that provider. For OpenRouter, use <code>openrouter/free</code> or a specific model ID listed in OpenRouter. Automatic AI moderation uses short message context. The <code>!gods</code> command sends up to 12 recent messages from the selected member, plus warning reasons and recent moderation-case summaries, to the configured provider for a one-off review. This short message history is kept in memory only and is not retained after restart. Avoid sending sensitive personal information.</p>
    <div class="section">
     <label for="aiProvider">AI provider</label><select id="aiProvider"><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option></select>
     <label for="aiModel">Model ID</label><input id="aiModel" autocomplete="off" spellcheck="false" placeholder="openrouter/free">
@@ -75,7 +75,7 @@ main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;al
     <label>Auto-remove confidence threshold <strong id="aiConfidenceLabel">90%</strong><input id="aiConfidence" type="range" min="70" max="99" value="90"></label>
    </div>
    <div class="actions"><button class="primary" id="saveAiSettings">Save AI settings</button></div>
-   <p class="sub">Automatic removal is off by default. Gemini does not ban members. Suggested blocked phrases require moderator approval.</p>
+   <p class="sub">Automatic removal is off by default. The <code>!gods @member</code> command runs three independent AI reviews and provides a recommendation only; it never mutes or removes anyone automatically. An admin must verify the evidence before taking action. Suggested blocked phrases require moderator approval.</p>
   </section>
   <section class="card"><div class="cardhead"><h2>Emerging phrase suggestions</h2><span id="aiPhraseCount" class="muted"></span></div><p class="sub">Suggestions come from flagged group messages. Approve one to add it to this group’s blocked-word list, or dismiss it.</p><div id="aiPhraseSuggestions" class="list"><div class="empty">No suggestions yet.</div></div></section>
   <section class="card"><div class="cardhead"><h2>AI moderation review</h2><span class="muted">Recent classifications</span></div><div id="aiReviews" class="list"><div class="empty">No AI reviews yet.</div></div></section>
