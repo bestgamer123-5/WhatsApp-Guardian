@@ -39,7 +39,10 @@ let aiConfig = {
 try {
   const saved = JSON.parse(fs.readFileSync(AI_CONFIG_FILE, "utf8"));
   if (["gemini", "openrouter"].includes(saved.provider) && typeof saved.model === "string" && typeof saved.apiKey === "string") {
-    aiConfig = { provider: saved.provider, model: saved.model, apiKey: saved.apiKey };
+    aiConfig = { provider: saved.provider, model: saved.model, apiKey: saved.apiKey,
+      fallbackProvider: ["gemini", "openrouter"].includes(saved.fallbackProvider) ? saved.fallbackProvider : "",
+      fallbackModel: typeof saved.fallbackModel === "string" ? saved.fallbackModel : "",
+      fallbackApiKey: typeof saved.fallbackApiKey === "string" ? saved.fallbackApiKey : "" };
   }
 } catch {
   try {
@@ -49,6 +52,9 @@ try {
 }
 let aiLastError = "";
 let aiLastSuccessAt = null;
+let aiLastUsedProvider = null;
+let aiLastRouteNotice = "";
+const aiProviderCooldowns = new Map();
 let aiQueue = Promise.resolve();
 let aiQueueDepth = 0;
 let aiLastRequestAt = 0;
@@ -121,32 +127,65 @@ function queueAiRequest(task) {
   aiQueue = job.catch(() => null);
   return job.finally(() => { aiQueueDepth = Math.max(0, aiQueueDepth - 1); });
 }
-function aiIsConfigured() { return Boolean(aiConfig.apiKey && aiConfig.model); }
-async function requestAiText(prompt, jsonMode = false) {
-  if (!aiIsConfigured()) throw new Error("Choose a provider, API key and model, then save the configuration.");
-  let response, payload, text = "";
-  if (aiConfig.provider === "openrouter") {
+function aiProviderConfigs() {
+  const configs = [{ provider: aiConfig.provider, model: aiConfig.model, apiKey: aiConfig.apiKey }];
+  if (["gemini", "openrouter"].includes(aiConfig.fallbackProvider) && aiConfig.fallbackModel && aiConfig.fallbackApiKey) configs.push({ provider: aiConfig.fallbackProvider, model: aiConfig.fallbackModel, apiKey: aiConfig.fallbackApiKey });
+  return configs;
+}
+function aiIsConfigured() { return aiProviderConfigs().some(config => config.apiKey && config.model); }
+async function requestWithAiProvider(config, prompt, jsonMode) {
+  let response, payload, output = "";
+  if (config.provider === "openrouter") {
     response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${aiConfig.apiKey}`, "X-Title": "WhatsApp Guardian" },
-      body: JSON.stringify({ model: aiConfig.model, messages: [{ role: "user", content: prompt }], max_tokens: jsonMode ? 400 : 48 }),
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${config.apiKey}`, "X-Title": "WhatsApp Guardian" },
+      body: JSON.stringify({ model: config.model, messages: [{ role: "user", content: prompt }], max_tokens: jsonMode ? 400 : 48 }),
       signal: AbortSignal.timeout(20000)
     });
-    if (!response.ok) throw new Error(`OpenRouter HTTP ${response.status}: ${(await response.text()).slice(0, 500)}`);
-    payload = await response.json();
-    text = payload?.choices?.[0]?.message?.content || "";
   } else {
-    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiConfig.model)}:generateContent`, {
-      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": aiConfig.apiKey },
+    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": config.apiKey },
       body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { ...(jsonMode ? { responseMimeType: "application/json" } : {}), maxOutputTokens: jsonMode ? 400 : 48 } }),
       signal: AbortSignal.timeout(20000)
     });
-    if (!response.ok) throw new Error(`Gemini HTTP ${response.status}: ${(await response.text()).slice(0, 500)}`);
-    payload = await response.json();
-    text = payload?.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
   }
-  if (!String(text).trim()) throw new Error("The selected model returned an empty response.");
-  return String(text).trim();
+  if (!response.ok) {
+    const details = (await response.text()).slice(0, 700);
+    if (response.status === 429) {
+      let until = Date.now() + 60000;
+      const reset = Number(response.headers.get("x-ratelimit-reset"));
+      if (config.provider === "openrouter" && /free-models-per-day|openrouter_free_tier_daily/i.test(details) && Number.isFinite(reset) && reset > Date.now()) until = reset;
+      else if (config.provider === "gemini") {
+        const retry = details.match(/"retryDelay"\s*:\s*"([0-9.]+)s"/i);
+        if (retry) until = Date.now() + Math.max(1000, Number(retry[1]) * 1000);
+      }
+      aiProviderCooldowns.set(`${config.provider}:${config.model}`, until);
+    }
+    throw new Error(`${config.provider} HTTP ${response.status}: ${details}`);
+  }
+  payload = await response.json();
+  output = config.provider === "openrouter" ? payload?.choices?.[0]?.message?.content || "" : payload?.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
+  if (!String(output).trim()) throw new Error(`${config.provider} returned an empty response.`);
+  return String(output).trim();
+}
+async function requestAiText(prompt, jsonMode = false) {
+  const configs = aiProviderConfigs();
+  if (!configs.length || !configs[0].apiKey || !configs[0].model) throw new Error("Choose a provider, API key and model, then save the configuration.");
+  const errors = [];
+  for (const config of configs) {
+    const until = aiProviderCooldowns.get(`${config.provider}:${config.model}`) || 0;
+    if (until > Date.now()) { errors.push(`${config.provider} is rate-limited until ${new Date(until).toLocaleString()}.`); continue; }
+    try {
+      const output = await requestWithAiProvider(config, prompt, jsonMode);
+      aiLastUsedProvider = { provider: config.provider, model: config.model };
+      aiLastRouteNotice = config === configs[0] ? "" : `Primary ${configs[0].provider} unavailable; switched to fallback ${config.provider}.`;
+      aiLastError = "";
+      return output;
+    } catch (error) { errors.push(`${config.provider}: ${String(error.message || error).slice(0, 260)}`); }
+  }
+  aiLastError = errors.join(" | ").slice(0, 900);
+  throw new Error(`All configured AI providers are unavailable. ${aiLastError}`);
 }
 function rememberDashboardName(jid, name) {
   const key = normalize(jid);
@@ -285,7 +324,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         activeWarnings: groups.reduce((n,g)=>n+g.warningCount,0),
         activeMutes: groups.reduce((n,g)=>n+g.activeMutes,0)
       };
-      res.end(JSON.stringify({ connected:whatsappConnected,groups,totals,aiConfigured:aiIsConfigured(),aiProvider:aiConfig.provider,aiModel:aiConfig.model,aiLastError,aiLastSuccessAt,aiQueueDepth }));
+      res.end(JSON.stringify({ connected:whatsappConnected,groups,totals,aiConfigured:aiIsConfigured(),aiProvider:aiConfig.provider,aiModel:aiConfig.model,aiFallbackConfigured:Boolean(aiConfig.fallbackProvider&&aiConfig.fallbackModel&&aiConfig.fallbackApiKey),aiFallbackProvider:aiConfig.fallbackProvider||"",aiFallbackModel:aiConfig.fallbackModel||"",aiLastUsedProvider,aiLastRouteNotice,aiLastError,aiLastSuccessAt,aiQueueDepth }));
       return;
     }
     if ((req.url === "/api/group-settings" || req.url === "/api/action" || req.url === "/api/custom-commands" || req.url === "/api/ai-settings" || req.url === "/api/ai-phrases" || req.url === "/api/gemini-key" || req.url === "/api/gemini-test" || req.url === "/api/ai-config" || req.url === "/api/ai-test") && req.method === "POST") {
@@ -307,18 +346,22 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
         }
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
         if (req.url === "/api/ai-config") {
-          const provider = String(body.provider || "");
-          const model = String(body.model || "").trim();
-          const key = String(body.apiKey || "").trim();
-          if (!["gemini", "openrouter"].includes(provider)) throw new Error("Choose Gemini or OpenRouter.");
-          if (!model || model.length > 180 || /\s/.test(model)) throw new Error("Enter a valid model ID (no spaces).");
-          if (!key || key.length < 20 || key.length > 512 || /\s/.test(key)) throw new Error("Enter the API key for the selected provider.");
-          aiConfig = { provider, model, apiKey: key };
+          const provider = String(body.provider || ""), model = String(body.model || "").trim(), key = String(body.apiKey || "").trim();
+          const fallbackProvider = String(body.fallbackProvider || ""), fallbackModel = String(body.fallbackModel || "").trim(), fallbackApiKey = String(body.fallbackApiKey || "").trim();
+          if (!["gemini", "openrouter"].includes(provider)) throw new Error("Choose Gemini or OpenRouter as the primary provider.");
+          if (!model || model.length > 180 || /\s/.test(model)) throw new Error("Enter a valid primary model ID (no spaces).");
+          if (!key || key.length < 20 || key.length > 512 || /\s/.test(key)) throw new Error("Enter the primary provider API key.");
+          if (fallbackProvider) {
+            if (!["gemini", "openrouter"].includes(fallbackProvider) || fallbackProvider === provider) throw new Error("Fallback must be a different provider.");
+            if (!fallbackModel || fallbackModel.length > 180 || /\s/.test(fallbackModel)) throw new Error("Enter a valid fallback model ID.");
+            if (!fallbackApiKey || fallbackApiKey.length < 20 || fallbackApiKey.length > 512 || /\s/.test(fallbackApiKey)) throw new Error("Enter the fallback provider API key.");
+          }
+          aiConfig = { provider, model, apiKey: key, fallbackProvider, fallbackModel: fallbackProvider ? fallbackModel : "", fallbackApiKey: fallbackProvider ? fallbackApiKey : "" };
           fs.writeFileSync(AI_CONFIG_FILE, JSON.stringify(aiConfig), { encoding: "utf8", mode: 0o600 });
           fs.chmodSync(AI_CONFIG_FILE, 0o600);
-          aiLastError = "";
+          aiLastError = ""; aiLastRouteNotice = ""; aiProviderCooldowns.clear();
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: true, provider, model }));
+          res.end(JSON.stringify({ ok: true, provider, model, fallbackProvider: fallbackProvider || null }));
           return;
         }
         if (req.url === "/api/ai-test") {
@@ -326,7 +369,7 @@ async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'}
           aiLastError = "";
           aiLastSuccessAt = new Date().toISOString();
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: true, provider: aiConfig.provider, model: aiConfig.model, answer, lastSuccessAt: aiLastSuccessAt }));
+          res.end(JSON.stringify({ ok: true, provider: aiLastUsedProvider?.provider || aiConfig.provider, model: aiLastUsedProvider?.model || aiConfig.model, fallbackUsed:Boolean(aiLastUsedProvider && aiLastUsedProvider.provider!==aiConfig.provider), answer, lastSuccessAt: aiLastSuccessAt }));
           return;
         }
         if (req.url === "/api/gemini-test" || req.url === "/api/gemini-key") {

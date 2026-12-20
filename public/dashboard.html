@@ -59,14 +59,21 @@ main{min-width:0;padding:25px clamp(14px,3vw,36px) 110px}.topbar{display:flex;al
  <section id="page-automod" class="hidden">
   <section class="card">
    <div class="cardhead"><h2>AI provider and moderation</h2><span id="aiProviderStatus" class="badge">Not configured</span></div>
-   <p class="sub">Choose Gemini or OpenRouter, then enter the exact model ID supported by that provider. For OpenRouter, use <code>openrouter/free</code> or a specific model ID listed in OpenRouter. Automatic AI moderation uses short message context. The <code>!gods</code> command sends up to 12 recent messages from the selected member, plus warning reasons and recent moderation-case summaries, to the configured provider for a one-off review. This short message history is kept in memory only and is not retained after restart. Avoid sending sensitive personal information.</p>
+   <p class="sub">Choose a primary provider and an optional different fallback provider. If the primary is rate-limited or unavailable, Guardian tries the fallback. OpenRouter free-tier daily quota exhaustion is remembered until its reset time. Automatic AI moderation uses short message context. The <code>!gods</code> command sends up to 12 recent messages from the selected member, plus warning reasons and recent moderation-case summaries, to the configured provider for a one-off review. This short message history is kept in memory only and is not retained after restart. Avoid sending sensitive personal information.</p>
    <div class="section">
     <label for="aiProvider">AI provider</label><select id="aiProvider"><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option></select>
     <label for="aiModel">Model ID</label><input id="aiModel" autocomplete="off" spellcheck="false" placeholder="openrouter/free">
-    <label for="aiKeyInput">Provider API key</label>
-    <div class="actions"><input id="aiKeyInput" type="password" autocomplete="off" placeholder="Paste provider API key" style="flex:1;min-width:180px"><button type="button" id="toggleAiKey">Show</button><button type="button" class="primary" id="saveAiConfig">Save provider</button><button type="button" id="testAi">Test connection</button></div>
-    <p id="aiDiagnostics" class="sub">Choose a provider, model and API key, then save and test the connection.</p>
-    <p class="sub">The API key is stored on Guardian’s server and is never returned to the browser. Model IDs are entered manually so you can choose any model available to your provider.</p>
+    <label for="aiKeyInput">Primary provider API key</label>
+    <div class="actions"><input id="aiKeyInput" type="password" autocomplete="off" placeholder="Paste primary provider API key" style="flex:1;min-width:180px"><button type="button" id="toggleAiKey">Show</button></div>
+    <div class="section" style="border-top:1px solid var(--border);padding-top:14px;margin-top:14px">
+     <label for="aiFallbackProvider">Fallback provider (optional)</label><select id="aiFallbackProvider"><option value="">Disabled</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option></select>
+     <label for="aiFallbackModel">Fallback model ID</label><input id="aiFallbackModel" autocomplete="off" spellcheck="false" placeholder="gemini-2.0-flash">
+     <label for="aiFallbackKeyInput">Fallback provider API key</label><input id="aiFallbackKeyInput" type="password" autocomplete="off" placeholder="Paste fallback API key">
+     <p class="sub">Use a separate provider and its own API key. Fallback must be different from the primary provider.</p>
+    </div>
+    <div class="actions"><button type="button" class="primary" id="saveAiConfig">Save providers</button><button type="button" id="testAi">Test connection</button></div>
+    <p id="aiDiagnostics" class="sub">Configure your primary provider and optional fallback, then test the connection.</p>
+    <p class="sub">API keys are stored on Guardian’s server and are never returned to the browser. Model IDs are entered manually.</p>
    </div>
    <div class="row"><span>Active model</span><strong id="aiActiveModel">—</strong></div>
    <div class="settings section">
@@ -133,8 +140,9 @@ function renderAi(g){
  $('aiProviderStatus').className='badge'+(configured?'':' red');
  $('aiProvider').value=data?.aiProvider||'openrouter';
  if(!$('aiModel').dataset.initialized){$('aiModel').value=data?.aiModel||($('aiProvider').value==='openrouter'?'openrouter/free':'gemini-2.0-flash');$('aiModel').dataset.initialized='1';}
- $('aiActiveModel').textContent=(data?.aiProvider||'—')+' / '+(data?.aiModel||'—');
- $('aiDiagnostics').textContent=data?.aiLastError?'Last AI error: '+data.aiLastError:data?.aiLastSuccessAt?'Last successful request: '+new Date(data.aiLastSuccessAt).toLocaleString()+' · queue: '+Number(data.aiQueueDepth||0):'Provider not tested yet. API keys are never returned to the browser.';
+ if(!$('aiFallbackProvider').dataset.initialized){$('aiFallbackProvider').value=data?.aiFallbackProvider||'';$('aiFallbackModel').value=data?.aiFallbackModel||'';$('aiFallbackProvider').dataset.initialized='1';}
+ $('aiActiveModel').textContent=(data?.aiLastUsedProvider?.provider||data?.aiProvider||'—')+' / '+(data?.aiLastUsedProvider?.model||data?.aiModel||'—')+(data?.aiLastRouteNotice?' · FALLBACK':'');
+ $('aiDiagnostics').textContent=data?.aiLastError?'All providers unavailable: '+data.aiLastError:data?.aiLastRouteNotice?data.aiLastRouteNotice:data?.aiLastSuccessAt?'Last successful request: '+new Date(data.aiLastSuccessAt).toLocaleString()+' · queue: '+Number(data.aiQueueDepth||0):'Provider not tested yet. API keys are never returned to the browser.';
  $('aiEnabled').checked=Boolean(g.aiModerationEnabled);$('aiAutoRemove').checked=Boolean(g.aiAutoRemove);
  $('aiEnabled').disabled=!configured;$('aiAutoRemove').disabled=!configured;
  $('aiConfidence').value=Math.round((Number(g.aiConfidence)||0.90)*100);
@@ -147,7 +155,7 @@ function renderAi(g){
  document.querySelectorAll('[data-ai-dismiss]').forEach(b=>b.onclick=()=>saveAiPhrase('dismiss',b.dataset.aiDismiss));
 }
 async function saveAiPhrase(action,term){try{await api('/api/ai-phrases',{method:'POST',body:JSON.stringify({group:selected,action,term})});notice(action==='approve'?'Phrase added to blocked words.':'Suggestion dismissed.');await refresh();}catch(e){notice(e.message,true);}}
-async function saveAiConfig(){const provider=$('aiProvider').value,model=$('aiModel').value.trim(),apiKey=$('aiKeyInput').value.trim();if(!model||!apiKey){notice('Enter a model ID and provider API key.',true);return;}try{await api('/api/ai-config',{method:'POST',body:JSON.stringify({provider,model,apiKey})});$('aiKeyInput').value='';notice('AI provider configuration saved.');await refresh();}catch(e){notice(e.message,true);}}
+async function saveAiConfig(){const provider=$('aiProvider').value,model=$('aiModel').value.trim(),apiKey=$('aiKeyInput').value.trim(),fallbackProvider=$('aiFallbackProvider').value,fallbackModel=$('aiFallbackModel').value.trim(),fallbackApiKey=$('aiFallbackKeyInput').value.trim();if(!model||!apiKey){notice('Enter the primary model ID and API key.',true);return;}if(fallbackProvider&&(!fallbackModel||!fallbackApiKey)){notice('Enter the fallback model ID and API key, or disable fallback.',true);return;}try{await api('/api/ai-config',{method:'POST',body:JSON.stringify({provider,model,apiKey,fallbackProvider,fallbackModel,fallbackApiKey})});$('aiKeyInput').value='';$('aiFallbackKeyInput').value='';notice('AI providers saved.');await refresh();}catch(e){notice(e.message,true);}}
 async function testAi(){const button=$('testAi');button.disabled=true;button.textContent='Testing…';try{const result=await api('/api/ai-test',{method:'POST',body:JSON.stringify({})});notice('AI connection works: '+result.provider+' / '+result.model);$('aiDiagnostics').textContent='Connection successful · '+result.provider+' / '+result.model+' · '+result.answer;await refresh();}catch(e){$('aiDiagnostics').textContent='AI test failed: '+e.message;notice(e.message,true);}finally{button.disabled=false;button.textContent='Test connection';}}
 async function saveAiSettings(){try{await api('/api/ai-settings',{method:'POST',body:JSON.stringify({group:selected,enabled:$('aiEnabled').checked,autoRemove:$('aiAutoRemove').checked,confidence:Number($('aiConfidence').value)/100})});notice('Gemini settings saved.');await refresh();}catch(e){notice(e.message,true);}}
 function showGroup(g){
@@ -214,7 +222,8 @@ $('saveCustomCommand').onclick=()=>{const name=$('customCommandName').value.trim
 $('cancelCustomCommand').onclick=()=>{editingCustomCommand=null;$('customCommandName').value='';$('customCommandResponse').value='';$('saveCustomCommand').textContent='Create command';$('cancelCustomCommand').classList.add('hidden');};
 $('memberSearch').oninput=()=>{if(current())renderMembers(current());};$('caseSearch').oninput=()=>{if(current())renderCases(current());};
 $('addWord').onclick=()=>{const w=$('wordInput').value.trim().toLowerCase();if(w&&!words.includes(w)){words.push(w);$('wordInput').value='';renderWords();dirty();}};
-$('saveSettings').onclick=save;$('saveAiSettings').onclick=saveAiSettings;$('saveAiConfig').onclick=saveAiConfig;$('testAi').onclick=testAi;$('aiProvider').onchange=()=>{if(!$('aiModel').value.trim())$('aiModel').value=$('aiProvider').value==='openrouter'?'openrouter/free':'gemini-2.0-flash';};$('toggleAiKey').onclick=()=>{const field=$('aiKeyInput');field.type=field.type==='password'?'text':'password';$('toggleAiKey').textContent=field.type==='password'?'Show':'Hide';};$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
+$('saveSettings').onclick=save;$('saveAiSettings').onclick=saveAiSettings;$('saveAiConfig').onclick=saveAiConfig;$('testAi').onclick=testAi;$('aiProvider').onchange=()=>{if(!$('aiModel').value.trim())$('aiModel').value=$('aiProvider').value==='openrouter'?'openrouter/free':'gemini-2.0-flash';if($('aiFallbackProvider').value===$('aiProvider').value)$('aiFallbackProvider').value='';};
+$('aiFallbackProvider').onchange=()=>{if($('aiFallbackProvider').value===$('aiProvider').value){notice('Fallback must use a different provider.',true);$('aiFallbackProvider').value='';return;}if(!$('aiFallbackModel').value.trim()&&$('aiFallbackProvider').value)$('aiFallbackModel').value=$('aiFallbackProvider').value==='openrouter'?'openrouter/free':'gemini-2.0-flash';};$('toggleAiKey').onclick=()=>{const field=$('aiKeyInput');field.type=field.type==='password'?'text':'password';$('toggleAiKey').textContent=field.type==='password'?'Show':'Hide';};$('resetSettings').onclick=()=>{if(!confirm('Discard all unsaved changes for this group?'))return;const g=current();if(g)showGroup(g);};
 $('menuBtn').onclick=()=>$('sidebar').classList.toggle('open');
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('groupSearch').focus();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!$('saveBar').hidden)save();}});
 refresh();setInterval(()=>{if($('saveBar').hidden)refresh();else{api('/api/dashboard').then(next=>{data=next;renderOverviewExtras();}).catch(()=>{});}},20000);
