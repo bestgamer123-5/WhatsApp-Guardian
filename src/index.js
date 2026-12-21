@@ -832,7 +832,7 @@ async function start() {
     }
   };
   const runTerminalCommand = async (line) => {
-    const speakMatch = line.trim().match(/^!?speak\\s+([\\s\\S]+?)\\s+(\\d+)\\s*$/i);
+    const speakMatch = line.trim().match(/^!?speak\${ch}+([\${ch}\${ch}]+?)\${ch}+(\${ch}+)\${ch}*$/i);
     if (speakMatch) {
       const messageText = speakMatch[1].trim().replace(/^["']|["']$/g, "").trim();
       const groupNumber = Number(speakMatch[2]);
@@ -849,7 +849,7 @@ async function start() {
       } catch (error) { console.error(`Speak command failed: ${error.message}`); }
       return;
     }
-    const parts = line.trim().split(/\\s+/);
+    const parts = line.trim().split(/\${ch}+/);
     const cmd = (parts.shift() || "").replace(/^!/, "").toLowerCase();
     const args = parts;
     if (!cmd) return;
