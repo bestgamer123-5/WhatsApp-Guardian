@@ -832,7 +832,24 @@ async function start() {
     }
   };
   const runTerminalCommand = async (line) => {
-    const parts = line.trim().split(/\s+/);
+    const speakMatch = line.trim().match(/^!?speak\\s+([\\s\\S]+?)\\s+(\\d+)\\s*$/i);
+    if (speakMatch) {
+      const messageText = speakMatch[1].trim().replace(/^["']|["']$/g, "").trim();
+      const groupNumber = Number(speakMatch[2]);
+      try {
+        const groups = await fetchGroups();
+        if (!whatsappConnected) { console.log("WhatsApp is not connected; message not sent."); return; }
+        if (!messageText) { console.log('Usage: !speak "message" GROUP_NUMBER'); return; }
+        if (messageText.length > 1000) { console.log("Message is too long (maximum 1000 characters)."); return; }
+        if (groupNumber < 1 || groupNumber > groups.length) { console.log("Invalid group number. Run !groups to see the current group numbers."); return; }
+        const chosen = groups[groupNumber - 1];
+        const sent = await safeSendMessage(chosen.jid, { text: messageText });
+        if (sent) console.log(`Message sent to group ${groupNumber}: ${chosen.name}`);
+        else console.log(`Could not send message to ${chosen.name}; check the WhatsApp connection and server logs.`);
+      } catch (error) { console.error(`Speak command failed: ${error.message}`); }
+      return;
+    }
+    const parts = line.trim().split(/\\s+/);
     const cmd = (parts.shift() || "").replace(/^!/, "").toLowerCase();
     const args = parts;
     if (!cmd) return;
@@ -857,7 +874,7 @@ async function start() {
         return;
       }
       if (cmd === "help") {
-        console.log("Console commands: !groups, !dash, !resetall, !first, !gone, !add, !antispam on|off [group-number], !links on|off [group-number], !badword add|remove WORD [group-number], !mute JID DURATION [group-number], !unmute JID [group-number], !clear JID [group-number], !warnings JID [group-number], !logs [group-number], !remove JID [group-number]. Use a group number from !groups for group-specific commands.");
+        console.log("Console commands: !groups, !dash, !resetall, !first, !gone, !add, !speak \"message\" GROUP_NUMBER, !antispam on|off [group-number], !links on|off [group-number], !badword add|remove WORD [group-number], !mute JID DURATION [group-number], !unmute JID [group-number], !clear JID [group-number], !warnings JID [group-number], !logs [group-number], !remove JID [group-number]. Use a group number from !groups for group-specific commands.");
       } else if (cmd === "groups") {
         const groups = await fetchGroups();
         printGroups(groups);
