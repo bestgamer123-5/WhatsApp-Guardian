@@ -508,7 +508,7 @@ let displayedQr=null;async function refresh(){try{const r=await fetch('/api/stat
   server.listen(port, "0.0.0.0", () => console.log(`Private QR website listening on port ${port}.`));
 }
 const defaultGroup = () => ({
-  antispam:true, linkFilter:true, badWords:[], warnings:{}, warningEvents:{}, mutedUntil:{}, recent:{}, logs:[], cases:[], trusted:[],
+  antispam:true, linkFilter:true, badWords:[], warnings:{}, warningEvents:{}, mutedUntil:{}, bannedUntil:{}, recent:{}, logs:[], cases:[], trusted:[],
   lockUntil:0, slowmodeMs:0, customPunishments:{1:"warn",2:"mute5m",3:"mute15m",5:"mute1h"}, warningExpiryDays:30,
   raid:{enabled:true,joinWindowMs:60000,joinThreshold:8,autoLockdown:false,lockDurationMs:900000}, schedule:{enabled:false,start:"22:00",end:"07:00",timezone:"UTC"},
   adminPermissions:{}, notifyAdmins:[], reportFrequency:"off", lastReportAt:0,
@@ -874,7 +874,7 @@ async function start() {
         return;
       }
       if (cmd === "help") {
-        console.log("Console commands: !groups, !dash, !resetall, !first, !gone, !add, !speak \"message\" GROUP_NUMBER, !antispam on|off [group-number], !links on|off [group-number], !badword add|remove WORD [group-number], !mute JID DURATION [group-number], !unmute JID [group-number], !clear JID [group-number], !warnings JID [group-number], !logs [group-number], !remove JID [group-number]. Use a group number from !groups for group-specific commands.");
+        console.log("Console commands: !groups, !dash, !resetall, !first, !gone, !add, !speak \"message\" GROUP_NUMBER, !antispam on|off [group-number], !links on|off [group-number], !badword add|remove WORD [group-number], !mute JID DURATION [group-number], !unmute JID [group-number], !clear JID [group-number], !warnings JID [group-number], !logs [group-number], !remove JID [group-number], !byebye @member DURATION, !unbyebye @member. Use a group number from !groups for group-specific commands.");
       } else if (cmd === "groups") {
         const groups = await fetchGroups();
         printGroups(groups);
@@ -994,6 +994,24 @@ async function start() {
     const group=update.id;if(!isGroup(group))return;const st=stateFor(group);
     for(const raw of update.participants??[]){const member=normalize(raw);
       if(update.action==="add"||update.action==="invite"){
+        const banUntil = st.bannedUntil?.[member];
+        if (banUntil === "permanent" || Number(banUntil) > Date.now()) {
+          try {
+            const metadata = await sock.groupMetadata(group);
+            if (isAdmin(metadata, normalize(sock.user?.id))) {
+              await sock.groupParticipantsUpdate(group, [member], "remove");
+              log(group, `Blocked re-entry for banned member ${member}.`);
+              await safeSendMessage(group, { text: `⛔ @${member.split("@")[0]} is still banned from this group and was removed.`, mentions: [member] });
+            } else {
+              log(group, `Could not enforce active ban for ${member}: bot is not a group admin.`);
+            }
+          } catch (error) {
+            log(group, `Could not enforce active ban for ${member}: ${String(error.message || error).slice(0,180)}`);
+          }
+          saveDb();
+          continue;
+        }
+        if (banUntil !== undefined) { delete st.bannedUntil[member]; saveDb(); }
         log(group,`Member joined: ${member}`);
         if(st.raid?.enabled){const now=Date.now();const recent=(joinWindows.get(group)??[]).filter(t=>now-t<(st.raid.joinWindowMs||60000));recent.push(now);joinWindows.set(group,recent);
           if(recent.length>=(st.raid.joinThreshold||8)){log(group,`Anti-raid alert: ${recent.length} joins in detection window.`);if(st.raid.autoLockdown){st.lockUntil=Date.now()+Number(st.raid.lockDurationMs||900000);log(group,"Anti-raid automatic soft-lock enabled.");}saveDb();for(const admin of st.notifyAdmins??[])await safeSendMessage(admin,{text:`Guardian anti-raid alert: ${recent.length} members joined group ${group} within one minute.${st.raid.autoLockdown?" Automatic soft-lock enabled.":" Please review."}`});}
@@ -1431,6 +1449,50 @@ async function start() {
           if (args[0] === "remove") s.badWords = s.badWords.filter(w => w !== word);
           saveDb();
           await safeSendMessage(group, { text: "Bad-word list updated." }, { quoted: msg });
+        } else if (cmd === "byebye") {
+          const allTarget = /^@?all$/i.test(args[0] ?? "");
+          const duration = parseDuration(args[1]);
+          if ((!allTarget && !target) || !duration) {
+            await safeSendMessage(group, { text: "Usage: !byebye @member 30m, !byebye @member 7d, or !byebye @member eternity. Use @all to target all non-admin members." }, { quoted: msg });
+          } else {
+            try {
+              const botIsAdmin = isAdmin(metadata, normalize(sock.user?.id));
+              if (!botIsAdmin) {
+                await safeSendMessage(group, { text: "I need to be a group admin to remove members." }, { quoted: msg });
+                continue;
+              }
+              const members = allTarget
+                ? (metadata.participants ?? []).map(p => normalize(p.id || p.phoneNumber || p.lid || "")).filter(member => member && !isAdmin(metadata, member))
+                : [target];
+              const protectedMembers = members.filter(member => isAdmin(metadata, member));
+              const eligible = members.filter(member => !isAdmin(metadata, member));
+              if (!eligible.length) {
+                await safeSendMessage(group, { text: "No eligible non-admin members were found. Admins cannot be banned with this command." }, { quoted: msg });
+                continue;
+              }
+              const until = duration === "permanent" ? "permanent" : now + duration;
+              for (const member of eligible) s.bannedUntil[member] = until;
+              saveDb();
+              const results = await sock.groupParticipantsUpdate(group, eligible, "remove");
+              const failed = Array.isArray(results) ? results.filter(item => item.status && Number(item.status) >= 400).length : 0;
+              log(group, `Temporary ban set for ${eligible.length} member(s), duration ${args[1]}; ${failed} removal(s) reported failed.`);
+              await safeSendMessage(group, { text: `⛔ Ban set for ${eligible.length} member(s) for ${args[1]}. They will be removed again if someone adds them before the ban expires. WhatsApp may still require an admin to handle invitation restrictions.${failed ? ` ${failed} removal(s) may have failed; check the group members list.` : ""}`, mentions: eligible }, { quoted: msg });
+            } catch (error) {
+              await safeSendMessage(group, { text: `Could not apply the ban: ${String(error.message || error).slice(0,250)}` }, { quoted: msg });
+            }
+          }
+        } else if (cmd === "unbyebye") {
+          const allTarget = /^@?all$/i.test(args[0] ?? "");
+          if (!allTarget && !target) {
+            await safeSendMessage(group, { text: "Usage: !unbyebye @member or !unbyebye @all" }, { quoted: msg });
+          } else {
+            const members = allTarget ? Object.keys(s.bannedUntil ?? {}) : [target];
+            let cleared = 0;
+            for (const member of members) if (Object.hasOwn(s.bannedUntil ?? {}, member)) { delete s.bannedUntil[member]; cleared++; }
+            saveDb();
+            log(group, `Cleared ${cleared} group ban(s).`);
+            await safeSendMessage(group, { text: `Cleared ${cleared} ban(s).` }, { quoted: msg });
+          }
         } else if (cmd === "remove") {
           if (!target) await safeSendMessage(group, { text: "Mention the member: !remove @member" }, { quoted: msg });
           else if (isAdmin(metadata, target)) await safeSendMessage(group, { text: "I won't remove another group admin." }, { quoted: msg });
